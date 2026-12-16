@@ -1,0 +1,64 @@
+package com.pettagam.app.sms
+
+import com.pettagam.app.db.Account
+import com.pettagam.app.db.isCardLike
+import kotlin.math.abs
+
+/** The account an alert is about: its account digits, or a bank account's debit card digits. */
+fun matchAccount(accounts: List<Account>, p: SmsDigits): Account? {
+  if (p.last4.isNullOrEmpty()) return null
+  val matches = accounts.filter { it.last4?.takeLast(4) == p.last4 || it.cardLast4 == p.last4 }
+  if (matches.size <= 1) return matches.firstOrNull()
+  // ATM cash comes out of the bank account, even when a credit card shares the digits.
+  if (p.atm) return matches.find { !isCardLike(it.type) } ?: matches[0]
+  // Otherwise prefer the instrument the SMS mentions.
+  return matches.find { (p.instrument == "card") == isCardLike(it.type) } ?: matches[0]
+}
+
+private val NON_ALNUM = Regex("[^a-z0-9]+")
+
+/** "ANTHROPIC* CLAUDE SUB" → "anthropic claude sub": case and punctuation don't count. */
+fun merchantKey(m: String) = jsTrim(m.lowercase().replace(NON_ALNUM, " "))
+
+/** kind: "expense" | "income" */
+data class PastCategory(val merchant: String, val categoryId: String, val kind: String)
+
+/**
+ * The category you last gave this merchant, from `history` (newest first), for the same kind.
+ * Names match exactly, or when one is the start of the other at a word break ("anthropic" ~
+ * "anthropic claude sub"), but only if the shorter one has 4+ letters, so "Sri" can't match every "Sri …" shop.
+ */
+fun learnedCategory(history: List<PastCategory>, merchant: String?, kind: String): String? {
+  if (merchant.isNullOrEmpty()) return null
+  val key = merchantKey(merchant)
+  if (key.length < 2) return null
+  var prefix: String? = null
+  for (h in history) {
+    if (h.kind != kind) continue
+    val k = merchantKey(h.merchant)
+    if (k == key) return h.categoryId
+    val (short, long) = if (k.length < key.length) k to key else key to k
+    if (prefix == null && short.length >= 4 && long.startsWith("$short ")) prefix = h.categoryId
+  }
+  return prefix
+}
+
+private val SPACES = Regex("\\s+")
+
+/**
+ * Where a card bill was most likely paid from: a bank account at the card's own bank, else the first
+ * bank account. The review card shows it; the user can deselect. Null when there's no bank account.
+ */
+fun paymentSource(accounts: List<Account>, card: Account): Account? {
+  val banks = accounts.filter { it.type == "bank" || it.type == "overdraft" }
+  fun bankWord(a: Account) = a.institution?.trim()?.lowercase()?.split(SPACES)?.get(0) ?: ""
+  return banks.find { bankWord(it) != "" && bankWord(it) == bankWord(card) } ?: banks.firstOrNull()
+}
+
+data class SeenPayment(val amount: Double, val date: Long)
+
+/** Banks often send two alerts for one card payment (on paying, and when it posts): same amount within 3 days. */
+const val PAYMENT_TWIN_MS = 3 * 86_400_000L
+
+fun isPaymentTwin(seen: List<SeenPayment>, amount: Double, date: Long) =
+  seen.any { abs(it.amount - amount) < 0.005 && abs(it.date - date) <= PAYMENT_TWIN_MS }

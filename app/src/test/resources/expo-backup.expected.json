@@ -1,0 +1,579 @@
+{
+  "note": "Invented test data. Password: test-password-123. Made by the Expo app code (scratchpad fixture/make-backup.mjs).",
+  "password": "test-password-123",
+  "file": {
+    "app": "pettagam-backup",
+    "v": 1,
+    "kdf": {
+      "name": "scrypt",
+      "N": 16384,
+      "r": 8,
+      "p": 1
+    },
+    "saltBytes": 16,
+    "ivBytes": 12,
+    "tagBytes": 16
+  },
+  "kind": "snapshot",
+  "deviceId": "p06a134afc09ccbf",
+  "exportedAt": 1797434790064,
+  "tables": {
+    "accounts": {
+      "rows": 8,
+      "live": 8
+    },
+    "categories": {
+      "rows": 35,
+      "live": 35
+    },
+    "transactions": {
+      "rows": 212,
+      "live": 211
+    },
+    "investments": {
+      "rows": 7,
+      "live": 7
+    },
+    "investment_entries": {
+      "rows": 37,
+      "live": 37
+    },
+    "budgets": {
+      "rows": 4,
+      "live": 4
+    },
+    "goals": {
+      "rows": 3,
+      "live": 3
+    }
+  },
+  "counts": {
+    "transactions": 211,
+    "accounts": 8,
+    "investments": 7,
+    "budgets": 4
+  },
+  "balances": {
+    "acc-cash": 17174,
+    "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518": 268937.5,
+    "b1a5677b-ce87-40d5-a614-5e3aead0fb71": 779,
+    "56002d4c-82c8-4059-8176-86b0eff5a70e": 4088,
+    "5d1d1f87-9ae6-4cc9-9227-1e363143d3a0": 441250,
+    "45885e48-78c6-4340-abba-7093cadc4712": 5000,
+    "282d6225-a27d-4726-a798-3b1155862792": 10000,
+    "75923bd6-227a-4cb5-bc38-512b0fdd3079": 510
+  },
+  "totals": {
+    "assets": 295709.5,
+    "liabilities": 452029,
+    "net": -156319.5
+  },
+  "accountNames": {
+    "acc-cash": "Cash",
+    "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518": "HDFC Savings",
+    "b1a5677b-ce87-40d5-a614-5e3aead0fb71": "ICICI Amazon Pay Card",
+    "56002d4c-82c8-4059-8176-86b0eff5a70e": "Paytm Wallet",
+    "5d1d1f87-9ae6-4cc9-9227-1e363143d3a0": "Car Loan",
+    "45885e48-78c6-4340-abba-7093cadc4712": "Friend A",
+    "282d6225-a27d-4726-a798-3b1155862792": "Friend B",
+    "75923bd6-227a-4cb5-bc38-512b0fdd3079": "FASTag"
+  },
+  "samples": [
+    {
+      "why": "default Cash account; opening_balance edited a day later (own clock)",
+      "table": "accounts",
+      "id": "acc-cash",
+      "row": {
+        "id": "acc-cash",
+        "created_at": 1780068660000,
+        "updated_at": 1780155000000,
+        "deleted": 0,
+        "name": "Cash",
+        "type": "cash",
+        "institution": null,
+        "last4": null,
+        "card_last4": null,
+        "network": null,
+        "opening_balance": 3500,
+        "credit_limit": null,
+        "billing_day": null,
+        "notes": null,
+        "due_day": null,
+        "interest_rate": null,
+        "emi": null
+      },
+      "clocks": {
+        "created_at": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "deleted": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "name": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "type": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "institution": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "last4": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "card_last4": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "network": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "opening_balance": "0mpsibow0-0000-p06a134afc09ccbf",
+        "credit_limit": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "billing_day": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "notes": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "due_day": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "interest_rate": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "emi": "0mpr2x4io-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mpr2x4io-0000-p06a134afc09ccbf",
+        "opening_balance": "0mpsibow0-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "credit card; credit_limit edited later",
+      "table": "accounts",
+      "id": "b1a5677b-ce87-40d5-a614-5e3aead0fb71",
+      "row": {
+        "id": "b1a5677b-ce87-40d5-a614-5e3aead0fb71",
+        "created_at": 1780068960000,
+        "updated_at": 1792384200000,
+        "deleted": 0,
+        "name": "ICICI Amazon Pay Card",
+        "type": "credit_card",
+        "institution": "ICICI Bank",
+        "last4": "7710",
+        "card_last4": null,
+        "network": "visa",
+        "opening_balance": 18640,
+        "credit_limit": 300000,
+        "billing_day": 18,
+        "notes": null,
+        "due_day": 5,
+        "interest_rate": null,
+        "emi": null
+      },
+      "clocks": {
+        "created_at": "0mpr33k00-0000-p06a134afc09ccbf",
+        "deleted": "0mpr33k00-0000-p06a134afc09ccbf",
+        "name": "0mpr33k00-0000-p06a134afc09ccbf",
+        "type": "0mpr33k00-0000-p06a134afc09ccbf",
+        "institution": "0mpr33k00-0000-p06a134afc09ccbf",
+        "last4": "0mpr33k00-0000-p06a134afc09ccbf",
+        "card_last4": "0mpr33k00-0000-p06a134afc09ccbf",
+        "network": "0mpr33k00-0000-p06a134afc09ccbf",
+        "opening_balance": "0mpr33k00-0000-p06a134afc09ccbf",
+        "credit_limit": "0mver9w00-0000-p06a134afc09ccbf",
+        "billing_day": "0mpr33k00-0000-p06a134afc09ccbf",
+        "notes": "0mpr33k00-0000-p06a134afc09ccbf",
+        "due_day": "0mpr33k00-0000-p06a134afc09ccbf",
+        "interest_rate": "0mpr33k00-0000-p06a134afc09ccbf",
+        "emi": "0mpr33k00-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mpr33k00-0000-p06a134afc09ccbf",
+        "credit_limit": "0mver9w00-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "loan with rate, EMI, due day",
+      "table": "accounts",
+      "id": "5d1d1f87-9ae6-4cc9-9227-1e363143d3a0",
+      "row": {
+        "id": "5d1d1f87-9ae6-4cc9-9227-1e363143d3a0",
+        "created_at": 1780069080000,
+        "updated_at": 1780069080000,
+        "deleted": 0,
+        "name": "Car Loan",
+        "type": "loan",
+        "institution": "State Bank of India",
+        "last4": "3307",
+        "card_last4": null,
+        "network": null,
+        "opening_balance": 520000,
+        "credit_limit": null,
+        "billing_day": null,
+        "notes": "Swift VXi, 60 months",
+        "due_day": 5,
+        "interest_rate": 8.85,
+        "emi": 11250
+      },
+      "clocks": {
+        "created_at": "0mpr364lc-0000-p06a134afc09ccbf",
+        "deleted": "0mpr364lc-0000-p06a134afc09ccbf",
+        "name": "0mpr364lc-0000-p06a134afc09ccbf",
+        "type": "0mpr364lc-0000-p06a134afc09ccbf",
+        "institution": "0mpr364lc-0000-p06a134afc09ccbf",
+        "last4": "0mpr364lc-0000-p06a134afc09ccbf",
+        "card_last4": "0mpr364lc-0000-p06a134afc09ccbf",
+        "network": "0mpr364lc-0000-p06a134afc09ccbf",
+        "opening_balance": "0mpr364lc-0000-p06a134afc09ccbf",
+        "credit_limit": "0mpr364lc-0000-p06a134afc09ccbf",
+        "billing_day": "0mpr364lc-0000-p06a134afc09ccbf",
+        "notes": "0mpr364lc-0000-p06a134afc09ccbf",
+        "due_day": "0mpr364lc-0000-p06a134afc09ccbf",
+        "interest_rate": "0mpr364lc-0000-p06a134afc09ccbf",
+        "emi": "0mpr364lc-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mpr364lc-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "seeded category: updated_at 0, no clocks",
+      "table": "categories",
+      "id": "cat-salary",
+      "row": {
+        "id": "cat-salary",
+        "created_at": 1780068660000,
+        "updated_at": 0,
+        "deleted": 0,
+        "name": "Salary",
+        "kind": "income",
+        "color": "#2A9D8F",
+        "icon": "ms:payments"
+      },
+      "clocks": null,
+      "packed": null
+    },
+    {
+      "why": "SMS import: id sms-<hash>, note = message",
+      "table": "transactions",
+      "id": "sms-6fcc3a29",
+      "row": {
+        "id": "sms-6fcc3a29",
+        "created_at": 1780287420000,
+        "updated_at": 1780287420000,
+        "deleted": 0,
+        "account_id": "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518",
+        "to_account_id": null,
+        "type": "income",
+        "amount": 142500,
+        "category_id": "cat-salary",
+        "date": 1780287120000,
+        "merchant": "Acme Technologies Pvt Ltd",
+        "note": "Update! INR 1,42,500.00 deposited in HDFC Bank A/c XX4821 on 01-Jun-26 for NEFT Cr-ACME0000123-ACME TECHNOLOGIES PVT LTD-SALARY. Avl bal INR 2,29,436.08. Cheque deposits in A/C are subject to clearing",
+        "source": "sms",
+        "sms_hash": "6fcc3a29",
+        "tags": null,
+        "via": "transfer"
+      },
+      "clocks": {
+        "created_at": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "deleted": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "account_id": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "to_account_id": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "type": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "amount": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "category_id": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "date": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "merchant": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "note": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "source": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "sms_hash": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "tags": "0mpup5wtc-0000-p06a134afc09ccbf",
+        "via": "0mpup5wtc-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mpup5wtc-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "edited later: category, tags, note have a newer clock",
+      "table": "transactions",
+      "id": "sms-8e919d37",
+      "row": {
+        "id": "sms-8e919d37",
+        "created_at": 1791635820000,
+        "updated_at": 1791862200000,
+        "deleted": 0,
+        "account_id": "b1a5677b-ce87-40d5-a614-5e3aead0fb71",
+        "to_account_id": null,
+        "type": "expense",
+        "amount": 7450,
+        "category_id": "cat-gifts-festivals",
+        "date": 1791635400000,
+        "merchant": "Amazon",
+        "note": "Diwali gifts",
+        "source": "sms",
+        "sms_hash": "8e919d37",
+        "tags": "[\"Diwali\"]",
+        "via": "card"
+      },
+      "clocks": {
+        "created_at": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "deleted": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "account_id": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "to_account_id": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "type": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "amount": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "category_id": "0mv64hm80-0000-p06a134afc09ccbf",
+        "date": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "merchant": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "note": "0mv64hm80-0000-p06a134afc09ccbf",
+        "source": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "sms_hash": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "tags": "0mv64hm80-0000-p06a134afc09ccbf",
+        "via": "0mv2dpiao-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mv2dpiao-0000-p06a134afc09ccbf",
+        "category_id": "0mv64hm80-0000-p06a134afc09ccbf",
+        "note": "0mv64hm80-0000-p06a134afc09ccbf",
+        "tags": "0mv64hm80-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "soft-deleted",
+      "table": "transactions",
+      "id": "cda8a6c4-f487-48ac-8b28-b6580cdeb9e9",
+      "row": {
+        "id": "cda8a6c4-f487-48ac-8b28-b6580cdeb9e9",
+        "created_at": 1786509780000,
+        "updated_at": 1786548600000,
+        "deleted": 1,
+        "account_id": "b1a5677b-ce87-40d5-a614-5e3aead0fb71",
+        "to_account_id": null,
+        "type": "expense",
+        "amount": 649,
+        "category_id": "cat-subscriptions",
+        "date": 1786505400000,
+        "merchant": "Netflix",
+        "note": null,
+        "source": "manual",
+        "sms_hash": null,
+        "tags": null,
+        "via": "card"
+      },
+      "clocks": {
+        "created_at": "0msplsoio-0000-p06a134afc09ccbf",
+        "deleted": "0msq8wq80-0000-p06a134afc09ccbf",
+        "account_id": "0msplsoio-0000-p06a134afc09ccbf",
+        "to_account_id": "0msplsoio-0000-p06a134afc09ccbf",
+        "type": "0msplsoio-0000-p06a134afc09ccbf",
+        "amount": "0msplsoio-0000-p06a134afc09ccbf",
+        "category_id": "0msplsoio-0000-p06a134afc09ccbf",
+        "date": "0msplsoio-0000-p06a134afc09ccbf",
+        "merchant": "0msplsoio-0000-p06a134afc09ccbf",
+        "note": "0msplsoio-0000-p06a134afc09ccbf",
+        "source": "0msplsoio-0000-p06a134afc09ccbf",
+        "sms_hash": "0msplsoio-0000-p06a134afc09ccbf",
+        "tags": "0msplsoio-0000-p06a134afc09ccbf",
+        "via": "0msplsoio-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0msplsoio-0000-p06a134afc09ccbf",
+        "deleted": "0msq8wq80-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "account side of an investment entry (source investment, to = investment id)",
+      "table": "transactions",
+      "id": "inv-090be791-e8af-43f3-a680-3b7d6610c343",
+      "row": {
+        "id": "inv-090be791-e8af-43f3-a680-3b7d6610c343",
+        "created_at": 1780806720000,
+        "updated_at": 1780806720000,
+        "deleted": 0,
+        "account_id": "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518",
+        "to_account_id": "ff60bbc0-5461-4c38-a91f-d956a2e68e69",
+        "type": "transfer",
+        "amount": 5000,
+        "category_id": null,
+        "date": 1780770600000,
+        "merchant": "Parag Parikh Flexi Cap Fund - Direct Growth",
+        "note": "Opening amount",
+        "source": "investment",
+        "sms_hash": null,
+        "tags": null,
+        "via": null
+      },
+      "clocks": {
+        "created_at": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "deleted": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "account_id": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "to_account_id": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "type": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "amount": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "category_id": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "date": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "merchant": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "note": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "source": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "sms_hash": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "tags": "0mq3acb9c-0000-p06a134afc09ccbf",
+        "via": "0mq3acb9c-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mq3acb9c-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "chit with details JSON, details edited later",
+      "table": "investments",
+      "id": "c598ab64-04bf-47ac-af15-28bed0fc469e",
+      "row": {
+        "id": "c598ab64-04bf-47ac-af15-28bed0fc469e",
+        "created_at": 1781533800000,
+        "updated_at": 1797427800000,
+        "deleted": 0,
+        "type": "chit",
+        "name": "Shriram Chit 1L",
+        "institution": "Shriram Chits",
+        "invested_amount": 37675,
+        "current_value": 37675,
+        "quantity": null,
+        "interest_rate": null,
+        "start_date": 1776191400000,
+        "maturity_date": 1826217000000,
+        "details": "{\"chitValue\":100000,\"months\":20,\"installment\":5000,\"members\":20,\"commissionPct\":5,\"gstPct\":18,\"auctions\":[{\"m\":1,\"discount\":0},{\"m\":2,\"discount\":30000},{\"m\":3,\"discount\":27500},{\"m\":4,\"discount\":25000},{\"m\":5,\"discount\":24000},{\"m\":6,\"discount\":22000},{\"m\":7,\"discount\":21500},{\"m\":8,\"discount\":19000},{\"m\":9,\"discount\":17500}],\"wonMonth\":null}",
+        "notes": null
+      },
+      "clocks": {
+        "created_at": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "deleted": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "type": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "name": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "institution": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "invested_amount": "0mxq63qo0-0002-p06a134afc09ccbf",
+        "current_value": "0mxq63qo0-0002-p06a134afc09ccbf",
+        "quantity": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "interest_rate": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "start_date": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "maturity_date": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "details": "0mxpiiz40-0000-p06a134afc09ccbf",
+        "notes": "0mqfb85s0-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mqfb85s0-0000-p06a134afc09ccbf",
+        "details": "0mxpiiz40-0000-p06a134afc09ccbf",
+        "current_value": "0mxq63qo0-0002-p06a134afc09ccbf",
+        "invested_amount": "0mxq63qo0-0002-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "mutual fund with live NAV in details",
+      "table": "investments",
+      "id": "ff60bbc0-5461-4c38-a91f-d956a2e68e69",
+      "row": {
+        "id": "ff60bbc0-5461-4c38-a91f-d956a2e68e69",
+        "created_at": 1780806600000,
+        "updated_at": 1797423990064,
+        "deleted": 0,
+        "type": "mutual_fund",
+        "name": "Parag Parikh Flexi Cap Fund - Direct Growth",
+        "institution": "PPFAS Mutual Fund",
+        "invested_amount": 35000,
+        "current_value": 37177.47,
+        "quantity": 402.31,
+        "interest_rate": null,
+        "start_date": 1780770600000,
+        "maturity_date": null,
+        "details": "{\"mfScheme\":122639,\"schedule\":{\"amount\":5000,\"every\":1,\"next\":1799292600000},\"livePrice\":92.41,\"livePriceAt\":1797423990064}",
+        "notes": null
+      },
+      "clocks": {
+        "created_at": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "deleted": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "type": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "name": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "institution": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "invested_amount": "0mxcrx79c-0002-p06a134afc09ccbf",
+        "current_value": "0mxq3u2wg-0001-p06a134afc09ccbf",
+        "quantity": "0mxcrx79c-0002-p06a134afc09ccbf",
+        "interest_rate": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "start_date": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "maturity_date": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "details": "0mxq3u2wg-0000-p06a134afc09ccbf",
+        "notes": "0mq3a9qo0-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mq3a9qo0-0000-p06a134afc09ccbf",
+        "invested_amount": "0mxcrx79c-0002-p06a134afc09ccbf",
+        "quantity": "0mxcrx79c-0002-p06a134afc09ccbf",
+        "details": "0mxq3u2wg-0000-p06a134afc09ccbf",
+        "current_value": "0mxq3u2wg-0001-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "SIP entry linked to an account and a transaction",
+      "table": "investment_entries",
+      "id": "090be791-e8af-43f3-a680-3b7d6610c343",
+      "row": {
+        "id": "090be791-e8af-43f3-a680-3b7d6610c343",
+        "created_at": 1780806720000,
+        "updated_at": 1780806720000,
+        "deleted": 0,
+        "investment_id": "ff60bbc0-5461-4c38-a91f-d956a2e68e69",
+        "kind": "buy",
+        "date": 1780770600000,
+        "amount": 5000,
+        "units": 59.439,
+        "note": "Opening amount",
+        "account_id": "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518",
+        "txn_id": "inv-090be791-e8af-43f3-a680-3b7d6610c343"
+      },
+      "clocks": {
+        "created_at": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "deleted": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "investment_id": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "kind": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "date": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "amount": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "units": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "note": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "account_id": "0mq3acb9c-0001-p06a134afc09ccbf",
+        "txn_id": "0mq3acb9c-0001-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mq3acb9c-0001-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "overall budget: category_id null",
+      "table": "budgets",
+      "id": "482c3c1d-c628-49a4-b355-d335a6fbd0b3",
+      "row": {
+        "id": "482c3c1d-c628-49a4-b355-d335a6fbd0b3",
+        "created_at": 1783006200000,
+        "updated_at": 1783006200000,
+        "deleted": 0,
+        "category_id": null,
+        "amount": 75000
+      },
+      "clocks": {
+        "created_at": "0mr3nusw0-0000-p06a134afc09ccbf",
+        "deleted": "0mr3nusw0-0000-p06a134afc09ccbf",
+        "category_id": "0mr3nusw0-0000-p06a134afc09ccbf",
+        "amount": "0mr3nusw0-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mr3nusw0-0000-p06a134afc09ccbf"
+      }
+    },
+    {
+      "why": "goal linked to an account",
+      "table": "goals",
+      "id": "f384157a-eb4a-4dc7-a0fe-9855444a8ec7",
+      "row": {
+        "id": "f384157a-eb4a-4dc7-a0fe-9855444a8ec7",
+        "created_at": 1782405000000,
+        "updated_at": 1782405000000,
+        "deleted": 0,
+        "name": "Emergency fund",
+        "target": 300000,
+        "target_date": 1814380200000,
+        "account_id": "6d3f0c1b-d6e3-4269-a388-e4d5fbe1f518",
+        "saved": 0,
+        "notes": "6 months of expenses"
+      },
+      "clocks": {
+        "created_at": "0mqtpx000-0000-p06a134afc09ccbf",
+        "deleted": "0mqtpx000-0000-p06a134afc09ccbf",
+        "name": "0mqtpx000-0000-p06a134afc09ccbf",
+        "target": "0mqtpx000-0000-p06a134afc09ccbf",
+        "target_date": "0mqtpx000-0000-p06a134afc09ccbf",
+        "account_id": "0mqtpx000-0000-p06a134afc09ccbf",
+        "saved": "0mqtpx000-0000-p06a134afc09ccbf",
+        "notes": "0mqtpx000-0000-p06a134afc09ccbf"
+      },
+      "packed": {
+        "_": "0mqtpx000-0000-p06a134afc09ccbf"
+      }
+    }
+  ]
+}
