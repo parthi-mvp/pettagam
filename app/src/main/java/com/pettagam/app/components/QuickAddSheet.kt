@@ -30,8 +30,8 @@ private val ACTIONS = listOf(
   Action("bag", "Expense", "Money you spent", "/transaction-form", listOf("type" to "expense")),
   Action("bank", "Income", "Salary, interest, refunds", "/transaction-form", listOf("type" to "income")),
   Action("transfer", "Transfer or card payment", "Between your own accounts", "/transaction-form", listOf("type" to "transfer")),
-  Action("trend", "Investment", "FD, chit, SIP, gold, stocks…", "/investment-form"),
-  Action("card", "Account or card", "Bank, credit card, wallet, loan", "/account-form"),
+  Action("trend", "Investment", "FD, chit, SIP, gold, stocks…", "/investment-type"),
+  Action("card", "Account or card", "Bank, credit card, wallet, loan", "/account-type"),
 )
 
 private val DESCRIBE = Action("bulb", "Describe it", "Type it in your words or snap a bill; AI fills the form", "/transaction-form", listOf("describe" to "1"), "brass")

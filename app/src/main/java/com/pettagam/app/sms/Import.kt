@@ -1,5 +1,6 @@
 package com.pettagam.app.sms
 
+import com.pettagam.app.db.int
 import com.pettagam.app.ai.aiReadSms
 import com.pettagam.app.ai.aiSmsReady
 import com.pettagam.app.ai.aiSuggestCategoryAndTags
@@ -51,6 +52,8 @@ data class SmsCandidate(
   val ai: Boolean = false,
   /** picked on the review card */
   val tags: List<String>? = null,
+  /** added once and then deleted by the person: offered back, never picked by itself */
+  val deleted: Boolean = false,
 ) : SmsDigits
 
 private fun ParsedSms.candidate(sms: RawSms, accountId: String?, categoryId: String?, selected: Boolean, ai: Boolean = false) =
@@ -146,16 +149,38 @@ suspend fun explainSms(db: Db, sms: RawSms): SmsExplain {
   )
 }
 
-/** Also used by "paste SMS". `ai = false` (the Home check) never calls the AI. */
-suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true): List<SmsCandidate> {
+/**
+ * Entries the other channel may have brought in already. SMS only looks at emails' entries (its own are known by
+ * their hash, and a typed one next to an SMS stays the person's call, as before); email looks at everything, and at
+ * emails' own entries only for proof, since banks can send two emails about one payment.
+ */
+private suspend fun knownEntries(db: Db, inbox: List<RawSms>, mail: Boolean): MutableList<KnownEntry> {
+  if (inbox.isEmpty()) return mutableListOf()
+  return db.all(
+    "SELECT type, account_id, to_account_id, amount, date, source, note FROM transactions WHERE deleted = 0 AND date BETWEEN ? AND ? ${if (mail) "" else "AND source = 'email'"}",
+    listOf(inbox.minOf { it.date } - 86_400_000L, inbox.maxOf { it.date } + 86_400_000L),
+  ).map {
+    val source = it.str("source")
+    KnownEntry(it.str("type")!!, it.str("account_id")!!, it.str("to_account_id"), it.dbl("amount") ?: 0.0, it.long("date") ?: 0, source != "sms" && source != "email", it.str("note"), used = mail && source == "email")
+  }.toMutableList()
+}
+
+/**
+ * Also used by "paste SMS" and bank emails (`inbox` is all SMS or all email). `ai = false` (the Home check, emails)
+ * never calls the AI. Alerts whose payment is already here are left out, and so are ones the person deleted, unless
+ * `withDeleted` (the import screen) asks for them, marked.
+ */
+suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, withDeleted: Boolean = false): List<SmsCandidate> {
   val accounts = listAccounts(db)
   val categories = listCategories(db)
-  val existing = db.all("SELECT sms_hash FROM transactions WHERE sms_hash IS NOT NULL").mapNotNull { it.str("sms_hash") }
+  val (gone, existing) = db.all("SELECT sms_hash, deleted FROM transactions WHERE sms_hash IS NOT NULL").partition { it.int("deleted") == 1 }
+    .let { (a, b) -> a.map { it.str("sms_hash")!! }.toSet() to b.map { it.str("sms_hash")!! } }
   val history = pastCategories(db)
   val payments = recordedCardPayments(db).toMutableList()
   val seen = existing.toMutableSet()
   val catIds = categories.map { it.id }.toSet()
   var out = mutableListOf<SmsCandidate>()
+  val known = knownEntries(db, inbox, mail = inbox.any { it.isMail })
   val misses = mutableListOf<RawSms>()
   // The Home check passes ai = false: it runs on every open, and must cost nothing and send nothing.
   val useAi = ai && aiSmsReady()
@@ -163,13 +188,14 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true): Li
     val p = parseSms(sms)
     if (p == null) {
       val h = smsHash(sms)
-      if (useAi && h !in seen && looksLikeTxn(sms.body)) {
+      if (useAi && h !in seen && h !in gone && looksLikeTxn(sms.body)) {
         seen += h
         misses += sms
       }
       continue
     }
-    if (p.hash in seen) continue
+    val deleted = p.hash in gone
+    if (p.hash in seen || (deleted && !withDeleted)) continue
     seen += p.hash
     val account = matchAccount(accounts, p) ?: senderAccount(accounts, sms, p)
     // One card payment, two alerts (the card's "payment received" and its "credited"), or the bank's own debit
@@ -177,11 +203,13 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true): Li
     val paysCard = p.cardPayment && account != null && isCardLike(account.type)
     val bankSide = p.type == "expense" && !p.atm && account != null && !isCardLike(account.type)
     if ((paysCard || bankSide) && isPaymentTwin(payments, p.amount, sms.date)) continue
-    if (paysCard) payments += SeenPayment(p.amount, sms.date)
-    out += p.candidate(sms, account?.id, pickCategory(p, history, catIds).categoryId, account != null)
+    if (claimTwin(known, p, account?.id, sms)) continue
+    if (sms.isMail) known += KnownEntry(p.type, account?.id, null, p.amount, sms.date, typed = false, sms.body, used = true)
+    if (paysCard && !deleted) payments += SeenPayment(p.amount, sms.date)
+    out += p.candidate(sms, account?.id, pickCategory(p, history, catIds).categoryId, account != null && !deleted).copy(deleted = deleted)
   }
   // Second pass: a bank debit read before its card's "payment received" alert in this same batch.
-  val cardPays = out.filter { it.cardPayment }.map { SeenPayment(it.amount, it.sms.date) }
+  val cardPays = out.filter { it.cardPayment && !it.deleted }.map { SeenPayment(it.amount, it.sms.date) }
   fun isBankTwin(c: SmsCandidate): Boolean {
     val acc = accounts.find { it.id == c.accountId }
     return c.type == "expense" && !c.atm && acc != null && !isCardLike(acc.type) && isPaymentTwin(cardPays, c.amount, c.sms.date)
@@ -202,7 +230,7 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true): Li
 
 /** Ask the AI about messages the rules couldn't read, and for categories the rules couldn't guess. */
 private suspend fun aiFill(out: MutableList<SmsCandidate>, misses: List<RawSms>, accounts: List<Account>, categories: List<Category>, history: List<PastCategory>) {
-  val uncategorised = out.filter { it.categoryId == null }
+  val uncategorised = out.filter { it.categoryId == null && !it.deleted }
   val batch = misses + uncategorised.map { it.sms }
   if (batch.isEmpty()) return
   val items = aiReadSms(batch.map { it.body }, categories.map { Cat(it.name, it.kind) })
@@ -298,7 +326,7 @@ suspend fun importCandidates(db: Db, items: List<SmsCandidate>): Int {
         date = c.sms.date,
         merchant = c.merchant,
         note = c.sms.body.take(200),
-        source = "sms",
+        source = if (c.sms.isMail) "email" else "sms",
         smsHash = c.hash,
         tags = tagsColumn(c.tags ?: emptyList()),
         via = if (c.atm) "atm" else c.via,
@@ -344,7 +372,7 @@ private suspend fun importCardPayment(db: Db, c: SmsCandidate, accounts: List<Ac
       date = c.sms.date,
       merchant = c.merchant,
       note = c.sms.body.take(200),
-      source = "sms",
+      source = if (c.sms.isMail) "email" else "sms",
       smsHash = c.hash,
       tags = tagsColumn(c.tags ?: emptyList()),
       via = null,
@@ -358,9 +386,9 @@ private suspend fun importCardPayment(db: Db, c: SmsCandidate, accounts: List<Ac
  * Move "since last import" forward after a scan that started at or before it. A scan of an older,
  * separate window (e.g. "Last month" after a long gap) leaves it alone, so the gap is still covered.
  */
-suspend fun advanceSmsCursor(db: Db, inbox: List<RawSms>, from: Long) {
-  val cursor = getSetting(db, "sms_cursor")?.toLongOrNull() ?: 0
+suspend fun advanceSmsCursor(db: Db, inbox: List<RawSms>, from: Long, key: String = "sms_cursor") {
+  val cursor = getSetting(db, key)?.toLongOrNull() ?: 0
   if (cursor > 0 && from > cursor) return
   val latest = inbox.maxOfOrNull { it.date } ?: 0
-  if (latest > cursor) setSetting(db, "sms_cursor", latest.toString())
+  if (latest > cursor) setSetting(db, key, latest.toString())
 }

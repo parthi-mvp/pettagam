@@ -111,7 +111,7 @@ fun AccountsScreen(p: Params) {
   }
 
   Screen {
-    StackOptions(headerRight = { Button("Add", { router.push("/account-form") }, size = ButtonSize.Sm, variant = ButtonVariant.Tinted, icon = "plus") })
+    StackOptions(headerRight = { Button("Add", { router.push("/account-type") }, size = ButtonSize.Sm, variant = ButtonVariant.Tinted, icon = "plus") })
 
     if (data != null && accounts.isEmpty()) {
       Empty("Add your bank accounts, credit cards, wallets and cash. Enter the last 4 digits so SMS alerts get matched automatically.", art = "accounts")

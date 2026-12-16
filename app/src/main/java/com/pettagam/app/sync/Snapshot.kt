@@ -76,9 +76,14 @@ fun snapshotCounts(s: Snapshot): SnapshotCounts {
   return SnapshotCounts(live("transactions"), live("accounts"), live("investments"), live("budgets"))
 }
 
-/** Merge a snapshot or change file in, field by field (newest clock wins). Returns how many rows changed here. */
-suspend fun mergeIn(db: Db, snap: Snapshot): Int {
+/**
+ * Merge a snapshot or change file in, field by field (newest clock wins). Returns how many rows changed here.
+ * `onRow(done, total)`: rows looked at so far, for a progress bar; called off the main thread.
+ */
+suspend fun mergeIn(db: Db, snap: Snapshot, onRow: (Int, Int) -> Unit = { _, _ -> }): Int {
   var changed = 0
+  var seen = 0
+  val total = SYNCED_TABLES.sumOf { snap.tables[it]?.size ?: 0 }
   var newest: String? = null
   db.transaction { txn ->
     for (table in SYNCED_TABLES) {
@@ -91,6 +96,7 @@ suspend fun mergeIn(db: Db, snap: Snapshot): Int {
         localClocks.getOrPut(c.str("row_id")!!) { HashMap() }[c.str("col")!!] = c.str("hlc")!!
       }
       for (sent in remoteRows) {
+        onRow(++seen, total)
         val remote = knownColumns(sent, columns)
         val id = remote["id"]?.toString() ?: continue
         val local = localRows[id]

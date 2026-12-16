@@ -1,5 +1,6 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.ui.glow
 import com.pettagam.app.theme.theme
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -132,8 +133,11 @@ fun BudgetsScreen(p: Params) {
       val s = overall.status
       val over = s.state == "over"
       val days = calendarOf(start).getActualMaximum(Calendar.DAY_OF_MONTH)
+      // Lit by how it's going: the brand colour, amber when near, red when over.
+      val state = if (over) theme.danger else if (s.state == "near") theme.warning else theme.primary
       Column(
-        Modifier.fillMaxWidth().pressable(0.99f, label = "Monthly budget, ${money(s.spent)} of ${money(s.limit)}") { router.push("/budget-form", "id" to overall.budget.id) }.padding(top = 6.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().pressable(0.99f, label = "Monthly budget, ${money(s.spent)} of ${money(s.limit)}") { router.push("/budget-form", "id" to overall.budget.id) }
+          .glow(state, hero = true).padding(16.dp),
         Arrangement.spacedBy(14.dp),
       ) {
         Headline(if (over) "Over budget by" else "Left to spend", money(if (over) s.over else s.remaining), "${Math.round(s.used * 100)}% used", !over && s.state != "near", "of ${money(s.limit)}")
@@ -178,7 +182,10 @@ private fun BudgetTile(b: CategoryBudget, modifier: Modifier) {
   val s = b.status
   val over = s.state == "over"
   val ink = if (over) theme.danger else if (s.state == "near") theme.warning else hex(cat.color)
-  Panel(modifier, gap = 10.dp, onPress = { router.push("/budget-form", "id" to b.budget.id) }) {
+  Column(
+    modifier.pressable(0.97f, label = "${cat.name} budget") { router.push("/budget-form", "id" to b.budget.id) }.glow(hex(cat.color)).padding(14.dp),
+    Arrangement.spacedBy(10.dp),
+  ) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
       RingGauge(s.used, ink, 48) { Icon(categoryIcon(cat.name, null, cat.icon), 20, hex(cat.color)) }
       Text("${Math.round(s.used * 100)}%", variant = Variant.Label, color = if (s.state == "ok") theme.fgMuted else ink)

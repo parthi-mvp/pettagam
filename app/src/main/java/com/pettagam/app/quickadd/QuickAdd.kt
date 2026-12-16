@@ -2,6 +2,7 @@ package com.pettagam.app.quickadd
 
 // The card that pops up over other apps when a bank SMS arrives (sms/QuickAddActivity).
 
+import com.pettagam.app.components.AlertEditor
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
@@ -25,7 +26,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,12 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.pettagam.app.App
 import com.pettagam.app.ai.aiReady
-import com.pettagam.app.components.AccountGrid
-import com.pettagam.app.components.CategoryGrid
 import com.pettagam.app.components.Icon
-import com.pettagam.app.components.Option
-import com.pettagam.app.components.TagContext
-import com.pettagam.app.components.TagField
 import com.pettagam.app.db.Account
 import com.pettagam.app.db.Category
 import com.pettagam.app.db.listAccounts
@@ -56,7 +51,6 @@ import com.pettagam.app.lib.haptic
 import com.pettagam.app.lib.money
 import com.pettagam.app.sms.RawSms
 import com.pettagam.app.sms.SmsCandidate
-import com.pettagam.app.sms.aiTagSms
 import com.pettagam.app.sms.buildCandidates
 import com.pettagam.app.sms.closeQuickAdd
 import com.pettagam.app.sms.collapse
@@ -69,15 +63,10 @@ import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Button
 import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
-import com.pettagam.app.ui.Choice
 import com.pettagam.app.ui.Divider
-import com.pettagam.app.ui.Field
 import com.pettagam.app.ui.IconTile
-import com.pettagam.app.ui.RadiusInput
-import com.pettagam.app.ui.SegmentedControl
 import com.pettagam.app.ui.Size
 import com.pettagam.app.ui.Text
-import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
 import com.pettagam.app.ui.tap
 import kotlinx.coroutines.CancellationException
@@ -99,8 +88,6 @@ private suspend fun inboxCopy(sms: RawSms): RawSms {
     sms // no READ_SMS: keep the broadcast copy
   }
 }
-
-private val KINDS = listOf(Choice("expense", "Expense"), Choice("income", "Income"), Choice("atm", "ATM → Cash"))
 
 @Composable
 fun QuickAddCard(address: String, body: String, date: Long) {
@@ -161,8 +148,7 @@ fun QuickAddCard(address: String, body: String, date: Long) {
   }
 
   val c = item ?: return
-  val kind = if (c.atm) "atm" else c.type
-  val income = kind == "income"
+  val income = c.type == "income" && !c.atm
   val time = timeLabel(c.sms.date)
   val shown = remember { MutableTransitionState(false).apply { targetState = true } }
   val maxH = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
@@ -203,74 +189,10 @@ fun QuickAddCard(address: String, body: String, date: Long) {
           Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 12.dp),
           Arrangement.spacedBy(16.dp),
         ) {
-          // Amount
-          Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
-            Text(
-              "${if (kind == "atm") "" else if (income) "+" else "−"}${money(c.amount, true)}",
-              weight = 700, px = 36, line = 44, tabular = true, color = if (income) theme.success else null,
-            )
-            if (c.ai) Text("Read with AI · check before saving", variant = Variant.Caption)
-            if (c.cardPayment) Text("Card bill payment · saved as a transfer from your bank", variant = Variant.Caption)
-          }
-
-          SegmentedControl(KINDS, kind, { v ->
-            update { x -> if (v == "atm") x.copy(atm = true, type = "expense", categoryId = null) else x.copy(atm = false, type = v, categoryId = if (v == x.type) x.categoryId else null) }
-          })
-
-          if (kind != "atm") {
-            Field(
-              if (income) "From" else "Paid to", c.merchant ?: "", { t -> update { x -> x.copy(merchant = t.ifEmpty { null }) } },
-              placeholder = if (income) "Salary, refund…" else "Swiggy, Indian Oil…",
-            )
-          }
-
-          Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-              Text("Account", variant = Variant.Eyebrow)
-              if (c.last4 != null) Text("SMS mentions ••${c.last4}", variant = Variant.Caption)
-            }
-            AccountGrid(accounts, c.accountId, { v ->
-              haptic.selection()
-              update { x -> x.copy(accountId = v) }
-            }, digits = c.last4)
-          }
-
-          if (kind != "atm") {
-            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-              Text("Category", Modifier.padding(horizontal = 2.dp), Variant.Eyebrow)
-              CategoryGrid(
-                options = categories.filter { it.kind == c.type }.map { Option(it.id, it.name, it.color, it.icon) },
-                value = c.categoryId,
-                onPick = { v ->
-                  haptic.selection()
-                  update { x -> x.copy(categoryId = v) }
-                },
-                createKind = c.type,
-                // this card's list isn't live
-                onCreated = { scope.launch { categories = listCategories(db) } },
-              )
-            }
-          }
-
-          TagField(
-            value = c.tags ?: emptyList(),
-            onChange = { tags -> update { x -> x.copy(tags = tags) } },
-            aiSuggest = if (ai) { tagNames ->
-              val r = aiTagSms(c, categories, tagNames)
-              if (r.categoryId != null) update { x -> x.copy(categoryId = r.categoryId) }
-              r.tags
-            } else null,
-            context = TagContext(
-              categoryId = c.categoryId,
-              merchant = c.merchant,
-              date = c.sms.date,
-              text = listOfNotNull(c.sms.body.ifEmpty { null }, categories.find { it.id == c.categoryId }?.name).joinToString(" "),
-            ),
+          AlertEditor(
+            c, accounts, categories, ::update, { id -> update { it.copy(accountId = id) } }, ai,
+            onCategoryCreated = { scope.launch { categories = listCategories(db) } }, // this card's list isn't live
           )
-
-          Box(Modifier.fillMaxWidth().background(theme.fill, RadiusInput).padding(12.dp)) {
-            SelectionContainer { Text(c.sms.body, variant = Variant.Small, tone = Tone.Default, maxLines = 4) }
-          }
         }
 
         // Actions

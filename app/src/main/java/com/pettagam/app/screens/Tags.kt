@@ -1,5 +1,23 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.ui.pressable
+import com.pettagam.app.ui.glow
+import com.pettagam.app.ui.IconTile
+import com.pettagam.app.theme.theme
+import com.pettagam.app.theme.hex
+import com.pettagam.app.theme.FontFigures
+import com.pettagam.app.db.TagTotal
+import com.pettagam.app.catalog.CATEGORY_COLORS
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,10 +35,7 @@ import com.pettagam.app.lib.dateSpan
 import com.pettagam.app.lib.money
 import com.pettagam.app.nav.Params
 import com.pettagam.app.nav.router
-import com.pettagam.app.ui.Card
-import com.pettagam.app.ui.Divider
 import com.pettagam.app.ui.Empty
-import com.pettagam.app.ui.ListRow
 import com.pettagam.app.ui.Screen
 import com.pettagam.app.ui.SearchBox
 import com.pettagam.app.ui.Text
@@ -45,23 +60,41 @@ fun TagsScreen(p: Params) {
     } else if (q.isNotEmpty() && shown.isEmpty()) {
       Empty("No tag matches “${query.trim()}”", art = "search")
     } else {
-      Card(padded = false, gap = 0.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-          shown.forEachIndexed { i, t ->
-            key(t.tag) {
-              if (i > 0) Divider()
-              ListRow(
-                t.tag,
-                icon = "tag",
-                subtitle = "${t.count} ${if (t.count == 1) "entry" else "entries"} · ${dateSpan(t.first, t.last)}",
-                right = money(t.spent),
-                rightSub = if (t.earned > 0) "+${money(t.earned)} in" else null,
-                onPress = { router.push("/tag", "name" to t.tag) },
-              )
-            }
-          }
+      val most = (tags ?: emptyList()).maxOfOrNull { it.spent } ?: 0.0
+      Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+        for (pair in shown.chunked(2)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+          for (t in pair) key(t.tag) { TagTile(t, most, Modifier.weight(1f)) }
+          if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
       }
+    }
+  }
+}
+
+/** Tags have no colour of their own: the name picks one, so a tag keeps its colour everywhere and every time. */
+private fun tagColor(tag: String) = hex(CATEGORY_COLORS[Math.floorMod(tag.lowercase().hashCode(), CATEGORY_COLORS.size)])
+
+/** A tag, lit in its colour: what was spent under it, when, and a bar against the tag with the most spending. */
+@Composable
+private fun TagTile(t: TagTotal, most: Double, modifier: Modifier) {
+  val tint = tagColor(t.tag)
+  val onlyIn = t.spent <= 0 && t.earned > 0
+  Column(
+    modifier.pressable(0.97f, label = "${t.tag}, ${if (onlyIn) "${money(t.earned)} in" else "${money(t.spent)} spent"}") { router.push("/tag", "name" to t.tag) }
+      .glow(tint).heightIn(min = 164.dp).padding(14.dp),
+    Arrangement.spacedBy(10.dp),
+  ) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
+      IconTile("tag", color = tint, size = 36)
+      Text("${t.count} ${if (t.count == 1) "entry" else "entries"}", variant = Variant.Caption, tabular = true)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(t.tag, weight = 600, maxLines = 1)
+      Text(if (onlyIn) "+${money(t.earned)}" else money(t.spent), Modifier.fillMaxWidth(), weight = 600, px = 20, line = 26, family = FontFigures, color = if (onlyIn) theme.success else null, fit = true)
+      Text(if (!onlyIn && t.earned > 0) "+${money(t.earned)} in" else dateSpan(t.first, t.last), variant = Variant.Caption, maxLines = 1)
+    }
+    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(theme.fill)) {
+      if (t.spent > 0 && most > 0) Box(Modifier.fillMaxWidth((t.spent / most).toFloat().coerceIn(0.03f, 1f)).height(3.dp).background(tint))
     }
   }
 }

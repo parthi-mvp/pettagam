@@ -387,7 +387,7 @@ fun HomeScreen() {
           Section(3) {
             Empty(
               "Start by adding your bank accounts and cards.\nAdd the last 4 digits so bank SMS match automatically.", art = "accounts",
-              action = { Button("Add account", { router.push("/account-form") }, size = ButtonSize.Sm, icon = "plus") },
+              action = { Button("Add account", { router.push("/account-type") }, size = ButtonSize.Sm, icon = "plus") },
             )
           }
         }

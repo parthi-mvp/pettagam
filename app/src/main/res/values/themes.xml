@@ -1,5 +1,5 @@
 <resources>
-  <color name="splash_bg">#F7F3EA</color>
+  <color name="splash_bg">#F3F4EF</color>
   <style name="Theme.Pettagam" parent="android:Theme.Material.Light.NoActionBar">
     <item name="android:windowBackground">@color/splash_bg</item>
   </style>

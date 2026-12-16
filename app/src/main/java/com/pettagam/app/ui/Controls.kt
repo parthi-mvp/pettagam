@@ -77,7 +77,7 @@ fun Button(
   fullWidth: Boolean = false, enabled: Boolean = true, loading: Boolean = false, icon: String? = null, trailingIcon: String? = null, label: String? = null,
 ) {
   val c = theme
-  val shape = if (size == ButtonSize.Sm) RadiusChip else RadiusButton
+  val shape = when (size) { ButtonSize.Sm -> RadiusChip; ButtonSize.Md -> RadiusButton; ButtonSize.Lg -> CircleShape }
   val (bg, ink) = when (variant) {
     ButtonVariant.Primary -> c.primary to c.onPrimary
     ButtonVariant.Brass -> c.brass to c.onBrass
@@ -86,12 +86,12 @@ fun Button(
     ButtonVariant.Danger -> c.surface to c.danger
     ButtonVariant.Link -> Color.Transparent to c.primary
   }
-  val h = when (size) { ButtonSize.Sm -> 36.dp; ButtonSize.Md -> if (variant == ButtonVariant.Link) 40.dp else 44.dp; ButtonSize.Lg -> 48.dp }
+  val h = when (size) { ButtonSize.Sm -> 36.dp; ButtonSize.Md -> if (variant == ButtonVariant.Link) 40.dp else 44.dp; ButtonSize.Lg -> 54.dp }
   val px = when (size) { ButtonSize.Sm -> 12.dp; ButtonSize.Md -> 16.dp; ButtonSize.Lg -> 20.dp }
   val off = !enabled || loading
   val tapHaptic = if (variant == ButtonVariant.Primary || variant == ButtonVariant.Brass) "light" else null
   var m = modifier.let { if (fullWidth) it.fillMaxWidth() else it }.pressable(hapticKind = tapHaptic, enabled = !off, label = label, onPress = onPress).dim(off)
-  if (variant == ButtonVariant.Primary && size != ButtonSize.Sm && !off) m = m.shadowPrimary(shape)
+  if (variant == ButtonVariant.Primary && size == ButtonSize.Md && !off) m = m.shadowPrimary(shape)
   m = m.clip(shape).background(bg)
   if (variant == ButtonVariant.Secondary) m = m.border(1.5.dp, c.borderStrong, shape)
   if (variant == ButtonVariant.Danger) m = m.border(1.5.dp, c.danger, shape)
@@ -165,7 +165,7 @@ fun Field(
 ) {
   var focused by remember { mutableStateOf(false) }
   val fr = focusRequester ?: remember { FocusRequester() }
-  Column(modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+  Column(modifier.fillMaxWidth().keepInView(), Arrangement.spacedBy(6.dp)) {
     Text(label, variant = Variant.Small)
     Row(
       Modifier.tap(enabled = enabled) { runCatching { fr.requestFocus() } }.fieldSurface(if (compact) 10 else 12, focused, error != null).fillMaxWidth()
@@ -313,7 +313,7 @@ fun AmountInput(value: String, onChange: (String) -> Unit, modifier: Modifier = 
   val ghost = if (hero) c.onHeroSoft else c.fgSubtle
   val px = if (hero) 44 else 34
   val line = if (hero) 54 else 42
-  Row(modifier.tap(enabled = enabled) { runCatching { fr.requestFocus() } }, Arrangement.Center, Alignment.CenterVertically) {
+  Row(modifier.keepInView().tap(enabled = enabled) { runCatching { fr.requestFocus() } }, Arrangement.Center, Alignment.CenterVertically) {
     Text("₹", Modifier.padding(end = 4.dp), weight = 500, px = if (hero) 30 else 24, color = if (value.isEmpty()) ghost else ink)
     BasicTextField(
       value, onChange, Modifier.width(IntrinsicSize.Min).widthIn(min = 8.dp).focusRequester(fr).semantics { contentDescription = label }, enabled = enabled, singleLine = true,

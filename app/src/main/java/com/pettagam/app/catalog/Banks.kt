@@ -144,8 +144,26 @@ private val SENDERS = listOf(
 
 /** The bank behind an SMS sender ID ("AD-HDFCBK", "VM-ICICIT-S"), or null for anything else. */
 fun bankFromSender(address: String?): Bank? {
+  if (address != null && '@' in address) return bankFromMail(address)
   val parts = (address ?: "").uppercase().split("-")
   val core = parts.find { it.length >= 5 } ?: ""
   val hit = SENDERS.find { core.startsWith(it.first) } ?: return null
   return BANKS.find { it.id == hit.second }
+}
+
+// Alert addresses that aren't on the bank's own website domain. All banks are also moving to <name>.bank.in.
+private val MAIL_DOMAINS = mapOf(
+  "hdfc" to listOf("hdfcbank.net"), "bob" to listOf("bankofbaroda.com", "bobcard.co.in"), "pnb" to listOf("pnb.co.in"), "indian" to listOf("indianbank.co.in"),
+  "iob" to listOf("iobnet.co.in"), "union" to listOf("unionbankofindia.com", "unionbankofindia.bank"), "kvb" to listOf("kvbmail.com"),
+)
+
+/** Where a bank's emails come from. Empty for wallets, shops and lenders: their domains send much more than alerts. */
+fun mailDomains(b: Bank): List<String> =
+  if (b.kind == "wallet" || b.kind == "lender") emptyList()
+  else (listOf(b.domain) + MAIL_DOMAINS[b.id].orEmpty() + listOf(b.id, b.domain.substringBefore('.')).map { "$it.bank.in" }).distinct()
+
+/** The bank behind an email address: its exact domain or one under it, so "hdfcbank.net.evil.com" never counts. */
+fun bankFromMail(address: String): Bank? {
+  val host = address.substringAfterLast('@').trim().trimEnd('>').lowercase()
+  return BANKS.find { b -> mailDomains(b).any { host == it || host.endsWith(".$it") } }
 }

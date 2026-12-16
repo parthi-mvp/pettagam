@@ -1,5 +1,25 @@
 package com.pettagam.app.ui
 
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import android.os.Build
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.isImeVisible
 import com.pettagam.app.theme.FontFigures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,15 +35,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,21 +82,80 @@ val RadiusHero = RoundedCornerShape(28.dp)
 
 /**
  * Scrollable page on `canvas`: 16 gutter, 10 between children. `tab` screens have no header, so they pad for
- * the status bar. `footer` = one primary action pinned to the bottom, riding on the keyboard.
+ * the status bar; the page blurs away under the tab bar, and under the status bar once scrolled. `footer` = one primary
+ * action floating over the bottom of the page, which blurs away behind it; it steps aside while the keyboard is open,
+ * leaving the room to the form.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Screen(tab: Boolean = false, footer: (@Composable ColumnScope.() -> Unit)? = null, scroll: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
-  Column(Modifier.fillMaxSize().background(theme.canvas).let { if (tab) it.statusBarsPadding() else it }) {
-    Column(
-      Modifier.weight(1f).fillMaxWidth().let { if (footer == null) it.imePadding() else it }.verticalScroll(scroll)
-        .padding(start = 16.dp, end = 16.dp, top = if (tab) 12.dp else 16.dp, bottom = if (footer != null) 24.dp else if (tab) 172.dp else 110.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
-    )
-    if (footer != null) StickyFooter(footer)
+  if (tab) TabPage({ scroll.value > 0 }) { Page(true, footer, scroll, content) } else Page(false, footer, scroll, content)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Page(tab: Boolean, footer: (@Composable ColumnScope.() -> Unit)?, scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) {
+  val page = if (footer != null) rememberGraphicsLayer() else null
+  Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().let { if (page != null) it.drawWithContent { page.record { this@drawWithContent.drawContent() }; drawLayer(page) } else it }.background(theme.canvas).let { if (tab) it.statusBarsPadding() else it }) {
+      Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(scroll).let { if (footer != null) it.navigationBarsPadding() else it }
+          .padding(start = 16.dp, end = 16.dp, top = if (tab) 12.dp else 16.dp, bottom = if (tab) 172.dp else if (footer != null) 128.dp else 110.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp), content = content,
+      )
+    }
+    if (page != null && footer != null && !WindowInsets.isImeVisible) FloatingFooter(page, Modifier.align(Alignment.BottomCenter), footer)
   }
 }
 
-/** Bottom action bar: hairline on top, clear of the gesture bar, riding on the keyboard when it's up. */
+/** A tab page: it blurs away under the tab bar (whose glass shows it), and under the status bar once `scrolled`. */
+@Composable
+fun TabPage(scrolled: () -> Boolean, content: @Composable () -> Unit) {
+  val page = rememberGraphicsLayer()
+  Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().drawWithContent { page.record { this@drawWithContent.drawContent() }; drawLayer(page) }) { content() }
+    val up by remember { derivedStateOf(scrolled) }
+    val shown by animateFloatAsState(if (up) 1f else 0f, label = "statusBlur")
+    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    EdgeBlur(page, top = true, Modifier.align(Alignment.TopCenter).height(status + 20.dp).graphicsLayer { alpha = shown })
+    EdgeBlur(page, top = false, Modifier.align(Alignment.BottomCenter).height(nav + 90.dp))
+  }
+}
+
+/** The page under the action melts into a blur that deepens towards the bottom edge. */
+@Composable
+internal fun FloatingFooter(page: GraphicsLayer, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+  Box(modifier.fillMaxWidth()) {
+    EdgeBlur(page, top = false, Modifier.matchParentSize())
+    Column(Modifier.navigationBarsPadding().padding(start = 52.dp, end = 52.dp, top = 32.dp, bottom = 4.dp), content = content)
+  }
+}
+
+/** A band of the page, blurred and tinted, deepening towards the screen edge it sits on (a plain fade before Android 12, which can't blur). */
+@Composable
+internal fun EdgeBlur(page: GraphicsLayer, top: Boolean, modifier: Modifier) {
+  val canvas = theme.canvas
+  val blurs = Build.VERSION.SDK_INT >= 31
+  val mask = if (top) Brush.verticalGradient(0.7f to Color.Black, 1f to Color.Transparent) else Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Black)
+  val edge = canvas.copy(alpha = if (blurs) 0.75f else 1f)
+  val tint = if (top) Brush.verticalGradient(0f to edge, 0.65f to canvas.copy(alpha = 0.45f), 1f to canvas.copy(alpha = 0f))
+    else Brush.verticalGradient(0f to canvas.copy(alpha = 0f), 0.55f to canvas.copy(alpha = 0.4f), 1f to edge)
+  Box(modifier.fillMaxWidth()) {
+    if (blurs) Box(
+      Modifier.matchParentSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent { drawContent(); drawRect(mask, blendMode = BlendMode.DstIn) },
+    ) {
+      Box(
+        Modifier.fillMaxSize().graphicsLayer { renderEffect = BlurEffect(18.dp.toPx(), 18.dp.toPx(), TileMode.Clamp); clip = true }
+          .drawBehind { translate(top = if (top) 0f else size.height - page.size.height) { drawLayer(page) } },
+      )
+    }
+    Box(Modifier.matchParentSize().background(tint))
+  }
+}
+
+/** Solid action bar riding on the keyboard, for the transaction form: Save stays in reach while the amount is typed. */
 @Composable
 fun StickyFooter(content: @Composable ColumnScope.() -> Unit) {
   Column(Modifier.fillMaxWidth().background(theme.canvas)) {
@@ -144,10 +225,7 @@ fun FormSection(title: String? = null, card: Boolean = false, content: @Composab
   if (!card) Column(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(12.dp)) {
     if (title != null) GroupLabel(title)
     content()
-  } else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-    if (title != null) GroupLabel(title)
-    Card(gap = 12.dp, content = content)
-  }
+  } else FormPanel(title) { Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(12.dp), content = content) }
 }
 
 /** Month stepper on a soft pill; can't go past this month. */

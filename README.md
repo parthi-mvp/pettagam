@@ -10,6 +10,7 @@ Native Kotlin with Jetpack Compose. Android 8+. App id `com.pettagam.app`.
 
     export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
     ./gradlew :app:testDebugUnitTest
+    ./gradlew :app:assembleDebug          # "Pettagam Dev": installs beside the real app, with its own data
     ./gradlew :app:assembleRelease        # app/build/outputs/apk/release/app-release.apk
 
 Releases are signed with the key described in `~/Documents/Pettagam-keys` (never in git; back it up). Without it, builds use the
@@ -34,6 +35,13 @@ Change the schema by appending a step in `db/Schema.kt`; never edit or reorder o
 
 Needs an Android OAuth client in Google Cloud for the app id above and the SHA-1 of the signing key
 (`./gradlew :app:signingReport`), with the `drive.appdata` scope on the consent screen.
+
+## Gmail import
+
+Reads payment emails from the banks of your own accounts (More → Gmail), through the same review as bank SMS. Needs, in the same
+Google Cloud project: the Gmail API turned on, the `gmail.readonly` scope under Data Access, and an Android OAuth client per app id
+(`com.pettagam.app`, `com.pettagam.app.dev`) with that build's SHA-1. `gmail.readonly` is a restricted scope: unverified, it works for
+up to 100 people who accept Google's warning; "Testing" status signs them out after 7 days, so publish the app there.
 
 ## The earlier app
 

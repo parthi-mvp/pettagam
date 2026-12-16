@@ -120,7 +120,7 @@ fun TabBar(current: String, onSelect: (String) -> Unit) {
       Icon("plus", 22, c.onPrimary, 2.2f)
     }
     Row(
-      Modifier.padding(top = 60.dp).fillMaxWidth().height(BAR).shadowFloat(shape).clip(shape).background(c.surface.copy(alpha = 0.97f)).border(1.dp, glowEdge(0.6f), shape).padding(horizontal = 6.dp),
+      Modifier.padding(top = 60.dp).fillMaxWidth().height(BAR).shadowFloat(shape).clip(shape).background(c.surface.copy(alpha = 0.75f)) /* glass: the page's blur under it shows through */.border(1.dp, glowEdge(0.6f), shape).padding(horizontal = 6.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Tab(TAB_DEFS[0])

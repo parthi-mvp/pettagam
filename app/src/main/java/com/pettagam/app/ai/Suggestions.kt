@@ -25,6 +25,7 @@ suspend fun suggestions(db: Db, now: Long = System.currentTimeMillis()): List<Su
   return listOfNotNull(
     Suggestion("Make a report on my ${month(start)} spending", "pie"),
     Suggestion("Add an expense", "plus"),
+    if (db.first("SELECT 1 FROM budgets WHERE deleted = 0 LIMIT 1") == null) Suggestion("Set a monthly budget", "pie") else null,
     risky?.let { Suggestion("Will I go over my $it budget?", "alert") },
     cats.firstOrNull { it.id != null }?.let { Suggestion("Why is ${it.name} my biggest spend?", it.icon ?: "bag") },
     goal?.let { Suggestion("Am I on track for ${it.name}?", "trend") },

@@ -74,3 +74,7 @@ fun TextTabs(options: List<Choice>, value: String, onChange: (String) -> Unit, m
     }
   }
 }
+
+/** The panel's plain hairline, for light mode. */
+@Composable
+internal fun Modifier.panelEdge() = border(1.dp, theme.line, RadiusPanel)

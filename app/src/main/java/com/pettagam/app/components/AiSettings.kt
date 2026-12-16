@@ -1,5 +1,25 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.theme.theme
+import com.pettagam.app.theme.hex
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
+import com.pettagam.app.ui.pressable
+import com.pettagam.app.ui.glow
+import com.pettagam.app.ui.Screen
+import com.pettagam.app.ui.RadiusCard
+import com.pettagam.app.ui.IconTile
+import com.pettagam.app.ui.GroupLabel
+import com.pettagam.app.ui.GlowHero
+import com.pettagam.app.ui.FormSection
+import com.pettagam.app.ui.Divider
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +48,6 @@ import com.pettagam.app.lib.haptic
 import com.pettagam.app.ui.Button
 import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
-import com.pettagam.app.ui.Card
 import com.pettagam.app.ui.Choice
 import com.pettagam.app.ui.Chips
 import com.pettagam.app.ui.Field
@@ -114,50 +133,102 @@ fun AiSettings() {
     toast.info("API key removed")
   }
 
-  Card(gap = 12.dp) {
-    SwitchRow("Use AI", enabled, { enabled = it }, description = "SMS reading, categories, summaries and Q&A")
-    if (enabled) {
-      SwitchRow(
-        "Read bank SMS with AI", sms, { sms = it },
-        description = "Sends alerts the app can’t read, with names, account digits, UPI IDs and balances masked",
+  val unsaved = enabled != ai.enabled || sms != ai.sms || lang != ai.lang || transactions != ai.transactions || (transactions && notes != ai.notes) ||
+    baseUrl.trim() != ai.baseUrl || model.trim() != ai.model || apiKey.isNotBlank()
+
+  Screen(footer = { Button("Save", { save() }, size = ButtonSize.Lg, fullWidth = true, icon = "check", loading = busy == "save", enabled = busy == null) }) {
+    // The saved state, not the switch's: nothing is on until Save.
+    GlowHero(
+      "ms:auto_awesome", theme.primary, if (ai.enabled) "AI is on" else "AI is off",
+      if (unsaved) "You have changes that aren’t saved yet"
+      else if (ai.enabled) "Using ${CLAUDE_MODELS.find { it.first == ai.model }?.second ?: ai.model}"
+      else "Reads bank SMS, sorts spending and answers questions",
+    ) { SwitchRow("Use AI", enabled, { enabled = it }) }
+
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
+      GroupLabel("AI provider")
+      Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+        ProviderTile("Claude", "By Anthropic", "ms:auto_awesome", "#D97757", claude) { pick("claude") }
+        ProviderTile("OpenAI", "Or any compatible API", "ms:hub", "#12A150", !claude) { pick("openai") }
+      }
+    }
+
+    FormSection("Connection", card = true) {
+      Field(
+        if (claude) "Claude API key" else "API key", apiKey, { apiKey = it },
+        placeholder = if (hasKey) "Saved. Type to replace" else if (claude) "sk-ant-…" else "sk-…",
+        visual = PasswordVisualTransformation(), keyboard = KeyboardType.Password,
+        capitalization = KeyboardCapitalization.None, autoCorrect = false,
+        hint = if (claude) "Create one at platform.claude.com. Requests are billed to that account." else null,
       )
+      if (claude) {
+        Chips(CLAUDE_MODELS.map { Choice(it.first, it.second) }, model, { model = it }, label = "Model")
+        Text("Opus gives the best analysis. Sonnet costs about half, and Haiku the least.", variant = Variant.Caption)
+      } else {
+        Field(
+          "Base URL", baseUrl, { baseUrl = it }, placeholder = AI_DEFAULTS.baseUrl, capitalization = KeyboardCapitalization.None, autoCorrect = false,
+          keyboard = KeyboardType.Uri, hint = "Any OpenAI-compatible API",
+        )
+        Field("Model", model, { model = it }, placeholder = AI_DEFAULTS.model, capitalization = KeyboardCapitalization.None, autoCorrect = false)
+      }
+      Button("Test connection", { test() }, variant = ButtonVariant.Secondary, loading = busy == "test", enabled = busy == null, fullWidth = true)
+      if (hasKey) Button("Remove API key", { removeKey() }, variant = ButtonVariant.Link, size = ButtonSize.Sm, enabled = busy == null, fullWidth = true)
     }
+
     if (enabled) {
-      SwitchRow(
-        "Let AI see single transactions", transactions, { transactions = it },
-        description = "Merchant, amount, date, category and account of entries that match your question. Off: totals only",
+      FormSection("What AI can see", card = true) {
+        SwitchRow(
+          "Read bank SMS with AI", sms, { sms = it },
+          description = "Sends alerts the app can’t read, with names, account digits, UPI IDs and balances masked",
+        )
+        Divider()
+        SwitchRow(
+          "Let AI see single transactions", transactions, { transactions = it },
+          description = "Merchant, amount, date, category and account of entries that match your question. Off: totals only",
+        )
+        if (transactions) {
+          Divider()
+          SwitchRow("…and the notes you typed", notes, { notes = it }, description = "Bank SMS text saved with an entry is never sent")
+        }
+      }
+      FormSection("Answer language", card = true) { Chips(listOf(Choice("en", "English"), Choice("ta", "தமிழ்")), lang, { lang = it }) }
+    }
+
+    FormSection("Your privacy", card = true) {
+      Fact("lock", "#12A150", "The key stays in this phone’s keychain and is never synced.")
+      Fact(
+        "ms:shield", "#1D6FE0",
+        "Only what a feature needs is sent to your provider: SMS (only if you turn that on, with personal details masked), text you type or bill photos you pick, " +
+          "merchant names when tidying, and totals, merchant names, balances, bills, investment and goal details for summaries and questions.",
       )
-      if (transactions) SwitchRow("…and the notes you typed", notes, { notes = it }, description = "Bank SMS text saved with an entry is never sent")
+      Fact("ms:mic", "#7A5AF8", "When you talk to it, your phone’s speech service turns your voice into text.")
+      Fact("ms:payments", "#C98A0B", "Each request is billed to your key.")
     }
-    if (enabled) {
-      Chips(listOf(Choice("en", "English"), Choice("ta", "தமிழ்")), lang, { lang = it }, label = "Answer language")
-    }
-    Chips(listOf(Choice("openai", "OpenAI or compatible"), Choice("claude", "Claude")), if (claude) "claude" else "openai", { pick(it) }, label = "AI provider")
-    Field(
-      if (claude) "Claude API key" else "API key", apiKey, { apiKey = it },
-      placeholder = if (hasKey) "Saved. Type to replace" else if (claude) "sk-ant-…" else "sk-…",
-      visual = PasswordVisualTransformation(), keyboard = KeyboardType.Password,
-      capitalization = KeyboardCapitalization.None, autoCorrect = false,
-    )
-    if (claude) Text("Create one at platform.claude.com. Requests are billed to that account.", variant = Variant.Caption)
-    if (!claude) Field(
-      "Base URL", baseUrl, { baseUrl = it }, placeholder = AI_DEFAULTS.baseUrl, capitalization = KeyboardCapitalization.None, autoCorrect = false,
-      keyboard = KeyboardType.Uri, hint = "Any OpenAI-compatible API",
-    )
-    if (claude) {
-      Chips(CLAUDE_MODELS.map { Choice(it.first, it.second) }, model, { model = it }, label = "Model")
-      Text("Opus gives the best analysis. Sonnet costs about half, and Haiku the least.", variant = Variant.Caption)
-    } else Field("Model", model, { model = it }, placeholder = AI_DEFAULTS.model, capitalization = KeyboardCapitalization.None, autoCorrect = false)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-      Button("Save", { save() }, Modifier.weight(1f), size = ButtonSize.Sm, loading = busy == "save", enabled = busy == null)
-      Button("Test connection", { test() }, Modifier.weight(1f), variant = ButtonVariant.Secondary, size = ButtonSize.Sm, loading = busy == "test", enabled = busy == null)
-    }
-    if (hasKey) Button("Remove API key", { removeKey() }, variant = ButtonVariant.Link, size = ButtonSize.Sm, enabled = busy == null, fullWidth = true)
-    Text(
-      "The key stays in this phone’s keychain and is never synced. Only what a feature needs is sent to your provider: SMS " +
-        "(only if you turn that on, with personal details masked), text you type or bill photos you pick, merchant names when tidying, " +
-        "and totals, merchant names, balances, bills, investment and goal details for summaries and questions. When you talk to it, your phone’s speech service turns your voice into text. Each request is billed to your key.",
-      variant = Variant.Small,
-    )
   }
+}
+
+@Composable
+private fun RowScope.ProviderTile(name: String, about: String, icon: String, color: String, on: Boolean, onPress: () -> Unit) {
+  val tint = hex(color)
+  Column(
+    Modifier.weight(1f).fillMaxHeight().pressable(0.97f, "selection", label = "$name. $about", role = Role.RadioButton, selected = on, onPress = onPress)
+      .glow(tint).let { if (on) it.border(1.5.dp, tint, RadiusCard) else it }.padding(14.dp),
+    Arrangement.spacedBy(10.dp),
+  ) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
+      IconTile(icon, color = tint, size = 36)
+      if (on) Icon("check", 18, tint, 2.4f)
+    }
+    Column {
+      Text(name, weight = 600, maxLines = 1)
+      Text(about, variant = Variant.Caption, maxLines = 2)
+    }
+  }
+}
+
+/** One plain fact with its icon. */
+@Composable
+internal fun Fact(icon: String, color: String, text: String) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+  IconTile(icon, color = hex(color), size = 30)
+  Text(text, Modifier.weight(1f).padding(top = 4.dp), Variant.Small)
 }

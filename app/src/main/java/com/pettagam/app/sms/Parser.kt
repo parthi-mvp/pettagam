@@ -136,25 +136,29 @@ fun paymentMethod(body: String, instrument: String, atm: Boolean): String? {
 }
 
 private const val AMOUNT = """(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
-private val amountRe = jsRegex(AMOUNT, "i")
+internal val amountRe = jsRegex(AMOUNT, "i")
 private const val BALANCE =
   """(?:avl\.?|avail(?:able)?\.?|a\/c|clear|total)?\s*(?:bal(?:ance)?|lmt|limit)\.?\s*(?:is|:|-)?\s*(?:rs\.?|inr|₹)\s*(-?[0-9][0-9,]*(?:\.[0-9]{1,2})?)"""
 private val balanceRe = jsRegex(BALANCE, "i")
 
-private val SKIP = listOf(
+/** "Your payment for Acme is registered for E-mandate": auto-pay was set up; the payment itself has its own alert. */
+internal const val MANDATE_SET_UP = """registered for (?:an? |the )?(?:e-?mandate|auto-?pay|standing instruction)"""
+
+internal val SKIP = listOf(
   """\botp\b""",
   """one[\s-]?time[\s-]?password""",
   """verification code""",
-  """will be (?:debited|charged|credited)""",
+  """will be (?:debited|deducted|charged|credited)""",
   """\bis due\b|due date|due on|min(?:imum)?\.? (?:amt|amount) due|total (?:amt|amount) due""",
   """\brequest(?:ed)?\b.*\bcollect\b|has requested""",
   """\b(?:declined|failed|unsuccessful|reversed? (?:is )?initiated)\b""",
   """pre-?approved|offer|eligible for|apply now|win\b|cashback up to""",
   """e-?mandate.*(?:registered|created)|autopay.*(?:registered|set up)""",
+  MANDATE_SET_UP,
 ).map { jsRegex(it, "i") }
 
-private val DEBIT_WORDS = jsRegex("""\b(debited|debit(?:ed)? by|spent|withdrawn|withdrawal|paid|sent|purchase|charged|debit|txn of|used at|dr\b)""", "i")
-private val CREDIT_WORDS = jsRegex("""\b(credited|received|deposited|refund(?:ed)?|reversed|credit(?:ed)? (?:to|in)|cr\b|payment of .* received)""", "i")
+internal val DEBIT_WORDS = jsRegex("""\b(debited|debit(?:ed)? by|spent|withdrawn|withdrawal|paid|sent|purchase|charged|debit|txn of|used at|dr\b)""", "i")
+internal val CREDIT_WORDS = jsRegex("""\b(credited|received|deposited|refund(?:ed)?|reversed|credit(?:ed)? (?:to|in)|cr\b|payment of .* received)""", "i")
 
 private class Rule(val re: Regex, val name: String, val kind: String)
 
@@ -276,7 +280,12 @@ fun redactSms(body: String): String = body
   .replace(MASKED, "XX####")
   .replace(LONG_NUMBER, "#########")
 
-fun smsHash(sms: RawSms) = hashString("${sms.address}|${sms.date}|${jsTrim(collapse(sms.body))}")
+/** A bank email read through the same rules carries its Gmail id with this in front. */
+const val MAIL_ID = "gmail:"
+val RawSms.isMail get() = id?.startsWith(MAIL_ID) == true
+
+/** An email's own id identifies it, whatever part of its text the rules end up using. */
+fun smsHash(sms: RawSms) = if (sms.isMail) hashString(sms.id!!) else hashString("${sms.address}|${sms.date}|${jsTrim(collapse(sms.body))}")
 
 data class GuessCategory(val name: String, val kind: String)
 

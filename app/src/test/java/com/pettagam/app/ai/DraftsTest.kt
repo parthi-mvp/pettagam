@@ -47,7 +47,7 @@ class DraftsTest {
   @Test fun saveOnceThenUndo() = withData { db ->
     val before = rows(db)
     val balances = accountBalances(db)
-    val d = draftTransaction(db, args("type" to "expense", "amount" to 450.5, "account" to "hdfc savings", "merchant" to "Swiggy", "date" to "2026-12-14"), now)
+    val d = draftTransaction(db, args("type" to "expense", "amount" to 450.5, "account" to "hdfc savings", "merchant" to "Swiggy", "date" to "2026-12-14", "category" to "Food & Dining"), now)
     saveDraft(db, d)
     saveDraft(db, d) // a double tap
     assertEquals(before[0] + 1, rows(db)[0])
@@ -97,12 +97,114 @@ class DraftsTest {
     val name = listAccounts(db).first { it.id == t["account_id"] }.name
     val day = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(java.util.Date(t["date"] as Long))
     val l = Lookups(db, false, false, now)
-    l.run("prepare_transaction", args("type" to "expense", "amount" to t["amount"]!!, "account" to name, "date" to day))
+    l.run("prepare_transaction", args("type" to "expense", "amount" to t["amount"]!!, "account" to name, "date" to day, "asked" to true))
     assertTrue(l.drafts.single().duplicate)
     l.run("prepare_transaction", args("type" to "expense", "amount" to 77.77, "account" to name, "corrects_previous" to true))
     assertEquals(77.77, l.drafts.single().amount, 0.0)
     assertFalse(l.drafts.single().duplicate)
     assertFalse("only within this answer", l.correctsEarlier)
     assertNull(getTransaction(db, l.drafts.single().id))
+  }
+
+  @Test fun aNewFdIsCreatedOnceAndUndoneWhole() = withData { db ->
+    val before = rows(db)
+    val count = listInvestments(db).size
+    val balances = accountBalances(db)
+    val l = Lookups(db, false, false, now)
+    val r = JSONObject(l.run("prepare_new_investment", args("type" to "fd", "amount" to 100000, "institution" to "HDFC Bank", "interest_rate" to 7.1, "start_date" to "2026-12-10", "tenure_months" to 12, "account" to "HDFC Savings")))
+    assertEquals("2027-12-10", r.getString("matures"))
+    assertEquals("100000 at 7.1% for a year, compounded quarterly", 107291.0, r.getLong("estimated_at_maturity").toDouble(), 25.0)
+    assertFalse(r.has("not_set"))
+    assertEquals("nothing written yet", count, listInvestments(db).size)
+    val d = l.drafts.single()
+    assertEquals(d, draftOf(d.toJson()))
+    assertEquals("HDFC Savings" to "HDFC Bank Fixed Deposit", d.route)
+    saveDraft(db, d)
+    saveDraft(db, d)
+    assertEquals(count + 1, listInvestments(db).size)
+    assertEquals(before.map { it + 1 }, rows(db))
+    val inv = getInvestment(db, d.id)!!
+    assertEquals(listOf("fd", 100000.0, 7.1), listOf(inv.type, inv.investedAmount, inv.interestRate))
+    assertTrue("grows from its rate", inv.currentValue in 100000.0..100400.0)
+    assertEquals(balances[d.accountId]!! - 100000, accountBalances(db)[d.accountId]!!, 0.001)
+    undoDraft(db, d)
+    assertEquals(before, rows(db))
+    assertEquals(count, listInvestments(db).size)
+    assertEquals(balances[d.accountId]!!, accountBalances(db)[d.accountId]!!, 0.001)
+  }
+
+  @Test fun newInvestmentsSayWhatIsMissingAndRefuseNonsense() = withData { db ->
+    val l = Lookups(db, false, false, now)
+    val wanted = "bank or company, interest rate, how long it runs, account paid from"
+    assertTrue("sent back to ask first", JSONObject(l.run("prepare_new_investment", args("type" to "fd", "amount" to 50000))).getString("error").contains(wanted))
+    assertTrue(l.drafts.isEmpty())
+    val bare = JSONObject(l.run("prepare_new_investment", args("type" to "fd", "amount" to 50000, "asked" to true)))
+    assertEquals(wanted, bare.getString("not_set"))
+    assertEquals(wanted, l.drafts.single().missing.joinToString(", "))
+    assertTrue("a fund needs its name", JSONObject(l.run("prepare_new_investment", args("type" to "mutual_fund", "amount" to 500, "asked" to true))).getString("error").startsWith("Required"))
+    val sip = draftNewInvestment(db, args("type" to "mutual_fund", "amount" to 5000, "name" to "Nifty 50 Index", "regular_amount" to 5000, "start_date" to "2026-12-05", "asked" to true), now)
+    assertEquals("5 January, the next one after today", "2027-01-05", SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(java.util.Date(sip.create!!.next!!)))
+    for (a in listOf(
+      args("type" to "chit", "amount" to 100), args("type" to "fd", "amount" to 100, "interest_rate" to 710), args("type" to "fd", "amount" to 0),
+      args("type" to "fd", "amount" to 100, "start_date" to "2026-12-01", "maturity_date" to "2026-11-01"), args("type" to "fd", "amount" to 100, "account" to "Nowhere"),
+    )) assertTrue(a.toString(), JSONObject(l.run("prepare_new_investment", a)).has("error"))
+  }
+
+  private suspend fun live(db: Db, t: String) = db.first("SELECT COUNT(*) AS n FROM $t WHERE deleted = 0")!!.int("n")!!
+
+  @Test fun askingComesBeforeGuessing() = withData { db ->
+    val l = Lookups(db, false, false, now)
+    fun err(r: String) = JSONObject(r).optString("error")
+    // Required: never prepared without it, asked or not.
+    assertTrue(err(l.run("prepare_account", args("type" to "bank", "asked" to true))).startsWith("Required"))
+    assertTrue(err(l.run("prepare_budget", args("amount" to 5000, "asked" to true))).startsWith("Required"))
+    assertTrue(err(l.run("prepare_goal", args("amount" to 5000, "asked" to true))).startsWith("Required"))
+    // Recommended: asked for once, together.
+    val card = args("type" to "credit_card", "institution" to "ICICI")
+    assertTrue(err(l.run("prepare_account", card)).contains("amount owed now, last 4 digits (to match bank SMS), credit limit, statement day, payment due day"))
+    assertTrue(err(l.run("prepare_goal", args("name" to "Bike", "amount" to 90000))).contains("by when, saved so far"))
+    assertTrue("what was it for?", err(l.run("prepare_transaction", args("type" to "expense", "amount" to 90, "account" to "Cash"))).contains("category"))
+    assertTrue(l.drafts.isEmpty())
+    assertTrue(JSONObject(l.run("prepare_account", card.put("asked", true))).getBoolean("prepared"))
+  }
+
+  @Test fun accountBudgetAndGoalSaveOnceAndUndo() = withData { db ->
+    val before = listOf("accounts", "budgets", "goals").map { live(db, it) }
+    val a = draftAccount(db, args("type" to "bank", "institution" to "sbi", "balance" to 25000, "last4" to "1234", "network" to "RuPay"), now)
+    val g = draftGoal(db, args("name" to "Bike", "amount" to 90000, "target_date" to "2027-06-30", "saved_so_far" to 10000), now)
+    val b = draftBudget(db, args("category" to "Travel", "amount" to 3000), now)
+    for (d in listOf(a, g, b)) {
+      assertEquals(d, draftOf(d.toJson()))
+      saveDraft(db, d)
+      saveDraft(db, d)
+    }
+    assertEquals(before.map { it + 1 }, listOf("accounts", "budgets", "goals").map { live(db, it) })
+    val acc = listAccounts(db).first { it.id == a.id }
+    assertEquals(listOf("sbi Savings", "State Bank of India", "1234", 25000.0, "rupay"), listOf(acc.name, acc.institution, acc.last4, accountBalances(db)[a.id], acc.network))
+    for (d in listOf(a, g, b)) undoDraft(db, d)
+    assertEquals(before, listOf("accounts", "budgets", "goals").map { live(db, it) })
+  }
+
+  @Test fun anExistingBudgetIsChangedNotDoubled() = withData { db ->
+    val before = live(db, "budgets")
+    val d = draftBudget(db, args("category" to "Groceries", "amount" to 15500), now)
+    assertEquals("14000", d.fields["was"])
+    saveDraft(db, d)
+    suspend fun amount() = db.first("SELECT b.amount AS n FROM budgets b JOIN categories c ON c.id = b.category_id WHERE b.deleted = 0 AND c.name = 'Groceries'")!!["n"] as Double
+    assertEquals(15500.0, amount(), 0.0)
+    assertEquals(before, live(db, "budgets"))
+    undoDraft(db, d)
+    assertEquals(14000.0, amount(), 0.0)
+    val all = draftBudget(db, args("overall" to true, "amount" to 80000), now)
+    assertEquals("All spending" to "75000", all.title to all.fields["was"])
+  }
+
+  @Test fun recordsRefuseNonsense() = withData { db ->
+    val l = Lookups(db, false, false, now)
+    for ((t, a) in listOf(
+      "prepare_account" to args("type" to "bank", "institution" to "SBI", "last4" to "12ab"), "prepare_account" to args("type" to "credit_card", "institution" to "SBI", "due_day" to 45),
+      "prepare_account" to args("type" to "swiss_vault"), "prepare_budget" to args("category" to "Salary", "amount" to 10), "prepare_goal" to args("name" to "Past", "amount" to 10, "target_date" to "2020-01-01"),
+    )) assertTrue(a.toString(), JSONObject(l.run(t, a.put("asked", true))).has("error"))
+    assertTrue(l.drafts.isEmpty())
   }
 }

@@ -56,14 +56,14 @@ private fun str(n: Double) = java.math.BigDecimal.valueOf(n).stripTrailingZeros(
 fun GoalFormScreen(p: Params) {
   val id = p["id"]
   val accounts = useLiveQuery(listOf("accounts")) { d -> listAccounts(d) }.data
-  var name by rememberSaveable { mutableStateOf("") }
-  var target by rememberSaveable { mutableStateOf("") }
-  var date by rememberSaveable { mutableStateOf("") }
-  var linked by rememberSaveable { mutableStateOf(false) }
-  var accountId by rememberSaveable { mutableStateOf<String?>(null) }
-  var saved by rememberSaveable { mutableStateOf("") }
+  var name by rememberSaveable { mutableStateOf(p["name"]?.ifEmpty { null } ?: "") }
+  var target by rememberSaveable { mutableStateOf(p["target"]?.ifEmpty { null } ?: "") }
+  var date by rememberSaveable { mutableStateOf(p["date"]?.ifEmpty { null } ?: "") }
+  var linked by rememberSaveable { mutableStateOf(!p["accountId"].isNullOrEmpty()) }
+  var accountId by rememberSaveable { mutableStateOf(p["accountId"]?.ifEmpty { null }) }
+  var saved by rememberSaveable { mutableStateOf(p["saved"]?.ifEmpty { null } ?: "") }
   var add by rememberSaveable { mutableStateOf("") }
-  var notes by rememberSaveable { mutableStateOf("") }
+  var notes by rememberSaveable { mutableStateOf(p["notes"]?.ifEmpty { null } ?: "") }
   var loaded by rememberSaveable { mutableStateOf(false) }
   // One save per visit: a double tap must not add the row twice or go back two screens.
   var saving by remember { mutableStateOf(false) }

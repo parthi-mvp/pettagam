@@ -1,5 +1,10 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.ui.GlowHero
+import com.pettagam.app.theme.theme
+import com.pettagam.app.theme.paletteById
+import com.pettagam.app.theme.fontById
+import com.pettagam.app.theme.ThemePreference
 import androidx.compose.runtime.Composable
 import com.pettagam.app.components.FontPicker
 import com.pettagam.app.components.ModePicker
@@ -13,7 +18,12 @@ import com.pettagam.app.ui.SwitchRow
 
 @Composable
 fun AppearanceScreen(p: Params) {
+  val palette = paletteById(ThemePreference.palette)
   Screen {
+    GlowHero(
+      "ms:palette", theme.primary, palette.name,
+      "${palette.description}\n${when (ThemePreference.preference) { "light" -> "Light"; "dark" -> "Dark"; else -> "Follows your phone" }} · ${fontById(ThemePreference.font).name}",
+    )
     FormSection("Mode", card = true) { ModePicker() }
     FormSection("Colour theme", card = true) { ThemePicker() }
     FormSection("Font", card = true) { FontPicker() }

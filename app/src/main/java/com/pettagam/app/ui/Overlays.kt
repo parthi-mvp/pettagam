@@ -1,5 +1,6 @@
 package com.pettagam.app.ui
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -74,16 +75,17 @@ fun rememberSheetRef() = remember { SheetRef() }
 /**
  * Bottom sheet. Put it anywhere in the screen; nothing is composed while closed. `scrollable` = the content
  * scrolls (opens at 60%, drags to full). `footer` is pinned above the keyboard. For a LazyColumn inside, pass
- * scrollable = false and full = true and size the list yourself.
+ * scrollable = false and full = true and size the list yourself. `height` = open at that fraction of the screen (0.7 = 70%).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sheet(
   ref: SheetRef, title: String? = null, subtitle: String? = null, scrollable: Boolean = false, full: Boolean = !scrollable, dismissible: Boolean = true,
-  footer: (@Composable ColumnScope.() -> Unit)? = null, onDismiss: () -> Unit = {}, onPresent: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
+  footer: (@Composable ColumnScope.() -> Unit)? = null, onDismiss: () -> Unit = {}, onPresent: () -> Unit = {}, height: Float? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
   if (!ref.visible) return
-  val state = rememberModalBottomSheetState(skipPartiallyExpanded = full, confirmValueChange = { dismissible || it != androidx.compose.material3.SheetValue.Hidden })
+  val tall = (LocalConfiguration.current.screenHeightDp * (height ?: 0f)).dp
+  val state = rememberModalBottomSheetState(skipPartiallyExpanded = full || height != null, confirmValueChange = { dismissible || it != androidx.compose.material3.SheetValue.Hidden })
   val gone = { ref.visible = false; ref.closing = false; onDismiss() }
   LaunchedEffect(Unit) { onPresent() }
   LaunchedEffect(ref.closing) { if (ref.closing) { state.hide(); gone() } }
@@ -92,7 +94,7 @@ fun Sheet(
     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     dragHandle = { Box(Modifier.padding(top = 10.dp).size(36.dp, 4.dp).background(theme.lineStrong, CircleShape)) },
   ) {
-    Column(Modifier.fillMaxWidth().imePadding()) {
+    Column(Modifier.fillMaxWidth().let { if (height != null) it.height(tall) else it }.imePadding()) {
       if (title != null || subtitle != null) Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp), Arrangement.spacedBy(2.dp)) {
         if (title != null) Text(title, Modifier.semantics { heading() }, Variant.Heading, size = Size.Xl3, letterSpacing = -0.3)
         if (subtitle != null) Text(subtitle, variant = Variant.Small)

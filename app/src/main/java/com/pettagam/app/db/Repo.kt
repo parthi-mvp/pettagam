@@ -119,6 +119,16 @@ suspend fun tagHints(db: Db, date: Long, categoryId: String? = null, merchant: S
   ).map { it.str("tag")!! }
 }
 
+data class CategoryUse(val total: Double, val count: Int)
+
+/** Money and entries per category between `from` and `to` (a month), for the category list. */
+suspend fun categoryUse(db: Db, from: Long, to: Long): Map<String, CategoryUse> = db.all(
+  """SELECT category_id AS id, SUM(amount) AS total, COUNT(*) AS n FROM transactions
+     WHERE deleted = 0 AND type IN ('expense', 'income') AND category_id IS NOT NULL AND date >= ? AND date < ?
+     GROUP BY category_id""",
+  listOf(from, to),
+).associate { it.str("id")!! to CategoryUse(it.dbl("total") ?: 0.0, it.int("n") ?: 0) }
+
 data class CategoryTotal(val id: String?, val name: String, val color: String, val icon: String?, val total: Double)
 
 /** Spending under one tag, split by category. */

@@ -18,8 +18,9 @@ android {
     applicationId = "com.pettagam.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 10 // the Expo app with this id reached 7
+    versionCode = 15
     versionName = "1.0.0"
+    manifestPlaceholders["appName"] = "Pettagam"
   }
   signingConfigs {
     if (keys.containsKey("storeFile")) create("pettagam") {
@@ -30,6 +31,11 @@ android {
     }
   }
   buildTypes {
+    // Installs beside the real app, with its own data.
+    debug {
+      applicationIdSuffix = ".dev"
+      manifestPlaceholders["appName"] = "Pettagam Dev"
+    }
     release {
       isMinifyEnabled = false
       signingConfig = signingConfigs.findByName("pettagam") ?: signingConfigs.getByName("debug")

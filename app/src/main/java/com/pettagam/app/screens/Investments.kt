@@ -1,5 +1,6 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.components.INVESTMENT_TYPE_COLOR
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
@@ -119,7 +120,7 @@ fun InvestmentsScreen() {
       Empty(
         "Track FDs, post office schemes, PPF, EPF, NPS, mutual funds, stocks, gold, chit funds and more.\nEverything you own, in one place.",
         art = "investments",
-        action = { Button("Add investment", { router.push("/investment-form") }, size = ButtonSize.Sm, icon = "plus") },
+        action = { Button("Add investment", { router.push("/investment-type") }, size = ButtonSize.Sm, icon = "plus") },
       )
     }
     return
@@ -133,7 +134,7 @@ fun InvestmentsScreen() {
           if (invested > 0) "${pct(gain / invested * 100)} overall" else null,
         )
       }
-      IconButton("plus", "Add investment", { router.push("/investment-form") })
+      IconButton("plus", "Add investment", { router.push("/investment-type") })
     }
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp), Arrangement.spacedBy(12.dp)) {
       Reading("Put in", money(invested), Modifier.weight(1f))
@@ -194,7 +195,7 @@ fun InvestmentsScreen() {
 @Composable
 private fun Leading(inv: Investment) {
   val icon = ICON[inv.type] ?: "trend"
-  if (matchBank(inv.institution) != null) BankLogo(institution = inv.institution, fallback = icon) else IconTile(icon)
+  if (matchBank(inv.institution) != null) BankLogo(institution = inv.institution, fallback = icon) else IconTile(icon, color = INVESTMENT_TYPE_COLOR[inv.type]?.let { hex(it) })
 }
 
 /** The portfolio as a map of blocks in each kind's colour, softened so the words on them read in any theme. */

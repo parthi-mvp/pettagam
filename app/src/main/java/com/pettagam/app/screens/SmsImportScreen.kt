@@ -1,9 +1,21 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.components.AlertEditor
+import com.pettagam.app.mail.ScannedMail
+import com.pettagam.app.components.ScannedMails
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.produceState
+import android.os.SystemClock
+import kotlinx.coroutines.Job
+import com.pettagam.app.mail.MailProgress
+import com.pettagam.app.components.WorkProgress
+import com.pettagam.app.mail.scanMail
+import com.pettagam.app.mail.describeMailError
+import com.pettagam.app.mail.MAIL_LIMIT
+import com.pettagam.app.mail.MAIL_CURSOR
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -13,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,12 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.pettagam.app.App
 import com.pettagam.app.ai.aiReady
 import com.pettagam.app.ai.aiSmsReady
-import com.pettagam.app.components.AccountGrid
-import com.pettagam.app.components.CategoryGrid
 import com.pettagam.app.components.Icon
-import com.pettagam.app.components.Option
-import com.pettagam.app.components.TagContext
-import com.pettagam.app.components.TagField
 import com.pettagam.app.components.categoryIcon
 import com.pettagam.app.db.getSetting
 import com.pettagam.app.db.listAccounts
@@ -54,7 +60,6 @@ import com.pettagam.app.sms.Range
 import com.pettagam.app.sms.RawSms
 import com.pettagam.app.sms.SmsCandidate
 import com.pettagam.app.sms.advanceSmsCursor
-import com.pettagam.app.sms.aiTagSms
 import com.pettagam.app.sms.buildCandidates
 import com.pettagam.app.sms.importCandidates
 import com.pettagam.app.sms.periodRange
@@ -65,11 +70,11 @@ import com.pettagam.app.sms.timeLabel
 import com.pettagam.app.theme.hex
 import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Button
+import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
 import com.pettagam.app.ui.Card
 import com.pettagam.app.ui.CardVariant
 import com.pettagam.app.ui.Checkbox
-import com.pettagam.app.ui.Choice
 import com.pettagam.app.ui.DateField
 import com.pettagam.app.ui.Divider
 import com.pettagam.app.ui.GroupLabel
@@ -78,7 +83,6 @@ import com.pettagam.app.ui.ListRow
 import com.pettagam.app.ui.RadiusCard
 import com.pettagam.app.ui.RadiusInput
 import com.pettagam.app.ui.Screen
-import com.pettagam.app.ui.SegmentedControl
 import com.pettagam.app.ui.Sheet
 import com.pettagam.app.ui.Size
 import com.pettagam.app.ui.Text
@@ -104,16 +108,19 @@ private val PERIODS = listOf(
   "custom" to "Custom dates",
 )
 
-private val KINDS = listOf(Choice("expense", "Expense"), Choice("income", "Income"), Choice("atm", "ATM → Cash"))
+/** `mails`: every email read. `fresh`: the hashes of alerts that turned into entries to review. */
+private class Scanned(val range: Range, val inbox: List<RawSms>, val mails: List<ScannedMail> = emptyList(), val fresh: Set<String> = emptySet(), val deleted: Set<String> = emptySet())
 
-private class Scanned(val range: Range, val inbox: List<RawSms>)
-
+/** Bank SMS, or with `from=gmail` bank emails: the same periods and review, whichever way the alerts came. */
 @Composable
 fun SmsImportScreen(p: Params) {
+  val mail = p["from"] == "gmail"
+  val cursorKey = if (mail) MAIL_CURSOR else "sms_cursor"
   val accounts = useLiveQuery(listOf("accounts")) { db -> listAccounts(db) }.data
   val categories = useLiveQuery(listOf("categories")) { db -> listCategories(db) }.data
-  val aiOn = aiReady()
-  val ai = aiSmsReady()
+  // Emails never go to the AI.
+  val aiOn = aiReady() && !mail
+  val ai = aiSmsReady() && !mail
   val scope = rememberCoroutineScope()
 
   var cursor by remember { mutableStateOf(0L) }
@@ -124,12 +131,14 @@ fun SmsImportScreen(p: Params) {
   var items by remember { mutableStateOf<List<SmsCandidate>?>(null) }
   var busy by remember { mutableStateOf(false) }
   var editing by remember { mutableStateOf<String?>(null) }
+  var progress by remember { mutableStateOf(MailProgress()) }
+  var job by remember { mutableStateOf<Job?>(null) }
   val sheet = rememberSheetRef()
 
   // Default to "since last import" once there has been one.
   LaunchedEffect(Unit) {
     App.dbReady.await()
-    val c = getSetting(App.db, "sms_cursor")?.toLongOrNull() ?: 0
+    val c = getSetting(App.db, cursorKey)?.toLongOrNull() ?: 0
     cursor = c
     if (c > 0) period = "new"
   }
@@ -148,11 +157,11 @@ fun SmsImportScreen(p: Params) {
       busy = false
       return@rememberSmsPermission
     }
-    scope.launch {
+    job = scope.launch {
       try {
         val inbox = readInbox(r.from, LIMIT, r.to)
         if (inbox.size >= LIMIT) toast.info("Read the newest $LIMIT messages. Pick a shorter range to reach older ones.")
-        items = buildCandidates(App.db, inbox)
+        items = buildCandidates(App.db, inbox, withDeleted = true)
         scanned = Scanned(r, inbox)
         haptic.light()
       } catch (e: CancellationException) {
@@ -160,7 +169,30 @@ fun SmsImportScreen(p: Params) {
       } catch (e: Exception) {
         dialog("Could not read SMS", e.toString())
       } finally {
-        busy = false
+        if (job === coroutineContext[Job]) busy = false // a stopped scan winding down mustn't end the next one
+      }
+    }
+  }
+
+  fun scanGmail() {
+    val r = periodRange(period, System.currentTimeMillis(), cursor, parseDate(from), parseDate(to)) ?: return
+    progress = MailProgress()
+    job = scope.launch {
+      try {
+        val found = scanMail(App.db, r.from, r.to) { progress = it }
+        if (found.capped) toast.info("Read the newest $MAIL_LIMIT emails. Pick a shorter range to reach older ones.")
+        val read = buildCandidates(App.db, found.alerts, ai = false, withDeleted = true)
+        val (deleted, fresh) = read.partition { it.deleted }
+        items = read
+        scanned = Scanned(r, found.alerts, found.mails, fresh.map { it.hash }.toSet(), deleted.map { it.hash }.toSet())
+        haptic.light()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        haptic.error()
+        dialog("Couldn’t read Gmail", describeMailError(e))
+      } finally {
+        if (job === coroutineContext[Job]) busy = false // a stopped scan winding down mustn't end the next one
       }
     }
   }
@@ -168,7 +200,7 @@ fun SmsImportScreen(p: Params) {
   fun scan() {
     if (busy || periodRange(period, System.currentTimeMillis(), cursor, parseDate(from), parseDate(to)) == null) return
     busy = true
-    askSms()
+    if (mail) scanGmail() else askSms()
   }
 
   fun update(hash: String, patch: (SmsCandidate) -> SmsCandidate) {
@@ -179,7 +211,7 @@ fun SmsImportScreen(p: Params) {
   // (several ATM withdrawals on one debit card); the digits are remembered on import.
   fun pickAccount(item: SmsCandidate, accountId: String) {
     items = items?.map {
-      if (it.hash == item.hash || (!item.last4.isNullOrEmpty() && it.last4 == item.last4 && it.accountId == null)) it.copy(accountId = accountId, selected = true) else it
+      if (it.hash == item.hash || (!item.last4.isNullOrEmpty() && it.last4 == item.last4 && it.accountId == null && !it.deleted)) it.copy(accountId = accountId, selected = true) else it
     }
   }
 
@@ -191,10 +223,12 @@ fun SmsImportScreen(p: Params) {
   fun toggle(c: SmsCandidate, v: Boolean) = if (v && c.accountId == null) open(c) else update(c.hash) { it.copy(selected = v) }
 
   val list = items
-  val ready = list?.filter { it.accountId != null } ?: emptyList()
+  // Deleted ones are in the list, marked, but not counted as found, and "Select all" leaves them alone.
+  val live = list?.filter { !it.deleted } ?: emptyList()
+  val ready = live.filter { it.accountId != null }
   val chosen = list?.filter { it.selected && it.accountId != null } ?: emptyList()
-  val needAccount = (list?.size ?: 0) - ready.size
-  val allOn = ready.isNotEmpty() && chosen.size == ready.size
+  val needAccount = live.size - ready.size
+  val allOn = ready.isNotEmpty() && ready.all { it.selected }
   var totalIn = 0.0
   var totalOut = 0.0
   for (c in chosen) if (!c.atm) { if (c.type == "income") totalIn += c.amount else totalOut += c.amount }
@@ -211,7 +245,7 @@ fun SmsImportScreen(p: Params) {
     scope.launch {
       try {
         val n = importCandidates(App.db, chosen)
-        scanned?.let { advanceSmsCursor(App.db, it.inbox, it.range.from) }
+        scanned?.let { advanceSmsCursor(App.db, it.inbox, it.range.from, cursorKey) }
         haptic.success()
         toast.success("$n transaction${if (n == 1) "" else "s"} added")
         router.back()
@@ -224,35 +258,60 @@ fun SmsImportScreen(p: Params) {
   val current = list?.find { it.hash == editing }
   val reviewing = list != null
 
-  StackOptions(title = if (reviewing) "Review" else "Import from SMS")
+  StackOptions(title = if (reviewing) "Review" else if (mail) "Import from Gmail" else "Import from SMS")
 
   Screen(
     footer = {
       if (list == null) {
-        Button(if (busy) "Reading messages…" else "Scan messages", { scan() }, icon = "search", loading = busy, enabled = range != null, fullWidth = true)
+        if (busy) Button("Stop", { job?.cancel(); busy = false }, variant = ButtonVariant.Secondary, size = ButtonSize.Lg, fullWidth = true)
+        else Button(if (mail) "Scan emails" else "Scan messages", { scan() }, icon = "search", enabled = range != null, size = ButtonSize.Lg, fullWidth = true)
       } else if (list.isNotEmpty()) {
         Button(
           if (chosen.isNotEmpty()) "Import ${chosen.size} transaction${if (chosen.size == 1) "" else "s"}" else "Select transactions to import",
-          { doImport() }, icon = "check", loading = busy, enabled = chosen.isNotEmpty(), fullWidth = true,
+          { doImport() }, icon = "check", loading = busy, enabled = chosen.isNotEmpty(), size = ButtonSize.Lg, fullWidth = true,
         )
       } else {
-        Button("Try another period", { items = null }, variant = ButtonVariant.Secondary, fullWidth = true)
+        Button("Try another period", { items = null }, variant = ButtonVariant.Secondary, size = ButtonSize.Lg, fullWidth = true)
       }
     },
   ) {
-    if (list == null) {
+    if (list == null && busy) {
+      val (done, total, resumesAt) = progress
+      val pause by produceState(0L, resumesAt) {
+        while (resumesAt > 0) {
+          value = ((resumesAt - SystemClock.elapsedRealtime()) / 1000 + 1).coerceAtLeast(0)
+          delay(500)
+        }
+        value = 0
+      }
+      if (mail) WorkProgress(
+        "ms:mark_email_read", if (total == 0) "Looking for bank emails" else if (done < total) "Reading your bank emails" else "Almost there",
+        when {
+          total == 0 -> "Only from the banks on your accounts"
+          pause > 0 -> "$done of $total · more in $pause s\nGmail allows around 100 emails a minute"
+          progress.minutesLeft > 0 -> "$done of $total · about ${progress.minutesLeft + 1} minutes left\nGmail allows around 100 emails a minute"
+          else -> "$done of $total"
+        },
+        if (total > 0) done / total.toFloat() else null,
+        listOf("Finding emails from your banks", "Reading what was paid, and where", "Leaving out what you already have"), if (total == 0) 0 else if (done < total) 1 else 2, "ms:mail",
+      ) else WorkProgress(
+        "search", "Reading your messages", if (ai) "AI is helping with the ones the rules can’t read" else "On this phone only", null,
+        listOf("Finding payments and matching accounts"), 0, "sms",
+      )
+    } else if (list == null) {
       // Intro
       Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-        IconTile("sms", "brass", size = 56)
-        Text("Bring in your bank alerts", variant = Variant.Title, px = 22, align = TextAlign.Center)
+        IconTile(if (mail) "ms:mail" else "sms", "brass", size = 56)
+        Text(if (mail) "Bring in your bank emails" else "Bring in your bank alerts", variant = Variant.Title, px = 22, align = TextAlign.Center)
         Text(
-          "We read bank, card and UPI messages on this phone and turn them into entries you can check before saving.",
+          if (mail) "We read payment emails from your own banks and turn them into entries you can check before saving."
+          else "We read bank, card and UPI messages on this phone and turn them into entries you can check before saving.",
           variant = Variant.Muted, align = TextAlign.Center,
         )
       }
 
       Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        GroupLabel("Which messages?")
+        GroupLabel(if (mail) "Which emails?" else "Which messages?")
         if (cursor > 0) {
           PeriodTile("New since last import", "After ${dateLabel(cursor)}", period == "new", { period = "new" }, Modifier.fillMaxWidth(), wide = true, icon = "sync")
         }
@@ -280,7 +339,7 @@ fun SmsImportScreen(p: Params) {
       Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(10.dp), Alignment.Top) {
         Icon("lock", 16, theme.fgMuted)
         Text(
-          "Messages stay on this phone; only the entries you import are saved." +
+          (if (mail) "Emails go from Gmail straight to this phone, and never to the AI. Only the entries you import are saved." else "Messages stay on this phone; only the entries you import are saved.") +
             if (ai) " With AI on, alerts the rules can’t read go to your AI provider with names, account digits, UPI IDs and balances masked." else "",
           Modifier.weight(1f), Variant.Small,
         )
@@ -301,25 +360,29 @@ fun SmsImportScreen(p: Params) {
           Text(scanned?.let { rangeLabel(it.range, now) } ?: "Pasted messages", variant = Variant.Eyebrow)
           Text("Change", Modifier.tap { items = null }, Variant.Small, weight = 500, tone = Tone.Primary)
         }
-        Text(if (list.isEmpty()) "Nothing new" else "${list.size} transaction${if (list.size == 1) "" else "s"} found", variant = Variant.Title, px = 22)
-        if (list.isNotEmpty()) {
+        Text(if (live.isEmpty()) "Nothing new" else "${live.size} transaction${if (live.size == 1) "" else "s"} found", variant = Variant.Title, px = 22)
+        if (live.isNotEmpty()) {
           Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             Stat("Money out", money(totalOut))
             Stat("Money in", money(totalIn), success = true)
           }
           Divider()
           Row(
-            Modifier.fillMaxWidth().tap { items = items?.map { if (it.accountId != null) it.copy(selected = !allOn) else it } },
+            Modifier.fillMaxWidth().tap { items = items?.map { if (it.accountId != null && !it.deleted) it.copy(selected = !allOn) else it } },
             Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
           ) {
-            Checkbox(allOn, { v -> items = items?.map { if (it.accountId != null) it.copy(selected = v) else it } }, label = "Select all")
+            Checkbox(allOn, { v -> items = items?.map { if (it.accountId != null && !it.deleted) it.copy(selected = v) else it } }, label = "Select all")
             Text("Select all", Modifier.weight(1f))
-            Text("${chosen.size} of ${list.size} selected", variant = Variant.Small, tabular = true)
+            Text("${ready.count { it.selected }} of ${live.size} selected", variant = Variant.Small, tabular = true)
           }
         } else {
           Text("No bank alerts in this period, or they’re already imported.", variant = Variant.Muted)
         }
+        val gone = list.size - live.size
+        if (gone > 0) Text("$gone you deleted before ${if (gone == 1) "is" else "are"} in the list too. Tick ${if (gone == 1) "it" else "one"} to add it back.", variant = Variant.Small)
       }
+
+      scanned?.takeIf { it.mails.isNotEmpty() }?.let { ScannedMails(it.mails, it.fresh, it.deleted) }
 
       if (needAccount > 0) {
         Card(variant = CardVariant.Brass) {
@@ -360,13 +423,15 @@ fun SmsImportScreen(p: Params) {
                           )
                         }
                       },
-                      subtitle = if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
+                      subtitle = if (acc != null && c.deleted) (if (c.selected) "Will be added back" else "You deleted this · tick to add back") else if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
                       else "Choose account${if (!c.last4.isNullOrEmpty()) " for ••${c.last4}" else ""}",
-                      subtitleColor = if (acc != null) null else theme.primary,
+                      subtitleColor = if (acc == null) theme.primary else if (c.deleted) theme.warningFg else null,
                       right = "${if (c.atm) "" else if (income) "+" else "−"}${money(c.amount, true)}",
                       rightColor = if (income) theme.success else null,
                       rightSub = timeLabel(c.sms.date),
                     )
+                    // No account matched: what it says is what tells you which one, or that it isn't a payment at all.
+                    if (acc == null) Text(c.sms.body.trim(), Modifier.tap { open(c) }.padding(bottom = 12.dp), Variant.Small, maxLines = 4)
                   }
                 }
               }
@@ -379,67 +444,20 @@ fun SmsImportScreen(p: Params) {
 
   // Editor for one alert
   Sheet(
-    sheet,
-    title = current?.let { it.merchant ?: if (it.type == "income") "Money received" else "Payment" } ?: "",
-    subtitle = current?.let { "${money(it.amount, true)} · ${dateLabel(it.sms.date)}" },
-    scrollable = true,
-    footer = { Button("Done", { sheet.dismiss() }, fullWidth = true) },
-  ) {
-    val c = current ?: return@Sheet
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-      SegmentedControl(KINDS, if (c.atm) "atm" else c.type, { v ->
-        update(c.hash) { x -> if (v == "atm") x.copy(atm = true, type = "expense", categoryId = null) else x.copy(atm = false, type = v, categoryId = if (v == x.type) x.categoryId else null) }
-      })
-      if (c.cardPayment) Text("Card bill payment · saved as a transfer from your bank to this card, not as income", variant = Variant.Caption)
-      Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-          Text("Account", variant = Variant.Eyebrow)
-          if (!c.last4.isNullOrEmpty()) Text("Alert mentions ••${c.last4}", variant = Variant.Caption)
-        }
-        AccountGrid(accounts ?: emptyList(), c.accountId, { v ->
-          haptic.selection()
-          pickAccount(c, v)
-        }, digits = c.last4)
-      }
-      if (!c.atm) {
-        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-          Text("Category", Modifier.padding(horizontal = 2.dp), Variant.Eyebrow)
-          CategoryGrid(
-            options = (categories ?: emptyList()).filter { it.kind == c.type }.map { Option(it.id, it.name, it.color, it.icon) },
-            value = c.categoryId,
-            onPick = { v ->
-              haptic.selection()
-              update(c.hash) { x -> x.copy(categoryId = v) }
-            },
-            createKind = c.type,
-          )
-        }
-      }
-      // One field per message, so AI picks for one SMS don't carry over to the next.
-      key(c.hash) {
-        TagField(
-          value = c.tags ?: emptyList(),
-          onChange = { tags -> update(c.hash) { x -> x.copy(tags = tags) } },
-          aiSuggest = if (aiOn) { tagNames ->
-            val r = aiTagSms(c, categories ?: emptyList(), tagNames)
-            if (r.categoryId != null) update(c.hash) { x -> x.copy(categoryId = r.categoryId) }
-            r.tags
-          } else null,
-          context = TagContext(
-            categoryId = c.categoryId,
-            merchant = c.merchant,
-            date = c.sms.date,
-            text = listOfNotNull(c.sms.body.ifEmpty { null }, categories?.find { it.id == c.categoryId }?.name).joinToString(" "),
-          ),
+    sheet, scrollable = true, full = true,
+    footer = {
+      val c = current
+      if (c != null) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        Button("Leave out", { update(c.hash) { it.copy(selected = false) }; sheet.dismiss() }, Modifier.weight(1f), variant = ButtonVariant.Secondary, size = ButtonSize.Lg)
+        Button(
+          if (c.accountId == null) "Pick an account" else if (c.deleted) "Add back" else "Include", { update(c.hash) { it.copy(selected = true) }; sheet.dismiss() },
+          Modifier.weight(1.6f), size = ButtonSize.Lg, icon = "check", enabled = c.accountId != null,
         )
       }
-      Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-        Text("Message", Modifier.padding(horizontal = 2.dp), Variant.Eyebrow)
-        Box(Modifier.fillMaxWidth().background(theme.fill, RadiusInput).padding(12.dp)) {
-          SelectionContainer { Text(c.sms.body, variant = Variant.Small, tone = Tone.Default) }
-        }
-      }
-    }
+    },
+  ) {
+    val c = current ?: return@Sheet
+    AlertEditor(c, accounts ?: emptyList(), categories ?: emptyList(), { patch -> update(c.hash, patch) }, { pickAccount(c, it) }, ai = aiOn)
   }
 }
 

@@ -1,5 +1,13 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.ui.RowDivider
+import com.pettagam.app.ui.FormRow
+import com.pettagam.app.ui.FormPanel
+import com.pettagam.app.ui.BigAmount
+import com.pettagam.app.components.ACCOUNT_TYPE_COLOR
+import com.pettagam.app.components.TypeRow
+import com.pettagam.app.components.TypePage
+import com.pettagam.app.components.TypeChoices
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +41,7 @@ import com.pettagam.app.components.ACCOUNT_TYPE_OPTIONS
 import com.pettagam.app.components.BankPicker
 import com.pettagam.app.components.LoanPanel
 import com.pettagam.app.components.NetworkMark
-import com.pettagam.app.components.OptionPicker
+import com.pettagam.app.db.ACCOUNT_TYPE_LABELS
 import com.pettagam.app.db.Account
 import com.pettagam.app.db.accountBalances
 import com.pettagam.app.db.getAccount
@@ -91,25 +99,41 @@ private fun num(s: String): Double? = if (s.isBlank()) null else s.replace(",", 
 /** JS String(n): no ".0" on whole numbers. */
 private fun str(n: Double) = java.math.BigDecimal.valueOf(n).stripTrailingZeros().toPlainString()
 
+/** A day-of-month field: digits only, two at most. */
+private fun day(s: String) = s.filter(Char::isDigit).take(2)
+
+/** Account kinds: the ones people add most as cards, then the rest by family. */
+private val CHOICES = TypeChoices(
+  ACCOUNT_TYPE_OPTIONS, listOf("bank", "credit_card", "wallet", "cash"),
+  listOf("Bank" to listOf("bank", "overdraft"), "Cards & credit" to listOf("credit_card", "pay_later"), "Wallets & prepaid" to listOf("wallet", "meal_card", "fastag"),
+    "Cash" to listOf("cash"), "Loans & people" to listOf("loan", "lent", "borrowed")),
+  ACCOUNT_TYPE_COLOR, "Search, like credit card or FASTag",
+)
+
+/** Step one of a new account. The form for that kind takes its place, so Save goes back to where this began. */
+@Composable
+fun AccountTypeScreen(@Suppress("UNUSED_PARAMETER") p: Params) = TypePage(CHOICES, "New account") { router.replace("/account-form", "type" to it) }
+
 private fun isWholeDay(n: Double) = n.isFinite() && n == floor(n) && n >= 1 && n <= 31
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountFormScreen(p: Params) {
   val id = p["id"]
-  var type by rememberSaveable { mutableStateOf("bank") }
-  var name by rememberSaveable { mutableStateOf("") }
-  var institution by rememberSaveable { mutableStateOf("") }
-  var last4 by rememberSaveable { mutableStateOf("") }
-  var cardLast4 by rememberSaveable { mutableStateOf("") }
-  var opening by rememberSaveable { mutableStateOf("") }
-  var limit by rememberSaveable { mutableStateOf("") }
-  var billingDay by rememberSaveable { mutableStateOf("") }
-  var notes by rememberSaveable { mutableStateOf("") }
-  var network by rememberSaveable { mutableStateOf<String?>(null) }
-  var dueDay by rememberSaveable { mutableStateOf("") }
-  var rate by rememberSaveable { mutableStateOf("") }
-  var emi by rememberSaveable { mutableStateOf("") }
+  // Besides `id` (edit), the assistant can open this filled in; nothing is added until Save.
+  var type by rememberSaveable { mutableStateOf(p["type"]?.takeIf { it in ACCOUNT_TYPE_LABELS } ?: "bank") }
+  var name by rememberSaveable { mutableStateOf(p["name"]?.ifEmpty { null } ?: "") }
+  var institution by rememberSaveable { mutableStateOf(p["institution"]?.ifEmpty { null } ?: "") }
+  var last4 by rememberSaveable { mutableStateOf(p["last4"]?.ifEmpty { null } ?: "") }
+  var cardLast4 by rememberSaveable { mutableStateOf(p["cardLast4"]?.ifEmpty { null } ?: "") }
+  var opening by rememberSaveable { mutableStateOf(p["opening"]?.ifEmpty { null } ?: "") }
+  var limit by rememberSaveable { mutableStateOf(p["limit"]?.ifEmpty { null } ?: "") }
+  var billingDay by rememberSaveable { mutableStateOf(p["billingDay"]?.ifEmpty { null } ?: "") }
+  var notes by rememberSaveable { mutableStateOf(p["notes"]?.ifEmpty { null } ?: "") }
+  var network by rememberSaveable { mutableStateOf(networkById(p["network"])?.id) }
+  var dueDay by rememberSaveable { mutableStateOf(p["dueDay"]?.ifEmpty { null } ?: "") }
+  var rate by rememberSaveable { mutableStateOf(p["rate"]?.ifEmpty { null } ?: "") }
+  var emi by rememberSaveable { mutableStateOf(p["emi"]?.ifEmpty { null } ?: "") }
   var loaded by rememberSaveable { mutableStateOf(false) }
   // One save per visit: a double tap must not add the row twice or go back two screens.
   var saving by remember { mutableStateOf(false) }
@@ -197,15 +221,27 @@ fun AccountFormScreen(p: Params) {
     ),
   )
 
-  Screen(footer = { Button(if (id != null) "Save changes" else "Add account", { onSave() }, size = ButtonSize.Lg, fullWidth = true) }) {
+  Screen(footer = { Button(if (id != null) "Save changes" else "Add account", { onSave() }, size = ButtonSize.Lg, fullWidth = true, icon = if (id != null) "check" else "plus") }) {
     StackOptions(title = if (id != null) "Edit account" else "New account")
-    FormSection {
-      OptionPicker(label = "Account type", options = ACCOUNT_TYPE_OPTIONS, value = type, onChange = { type = it })
-      Field(
-        if (personal) "Person" else "Name", name, { name = it },
-        placeholder = if (personal) "Ravi (college friend)" else NAME_HINT[type] ?: "SBI Savings",
+    TypeRow(CHOICES, type) { type = it }
+
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(2.dp)) {
+      Text(
+        if (type == "lent") "They owe you" else if (type == "borrowed") "You owe" else if (liability) "Outstanding now" else "Balance now",
+        variant = Variant.Eyebrow,
       )
-      if (type != "cash" && !personal) {
+      BigAmount(opening, { opening = it }, "Opening balance in rupees", signed = !liability && !personal)
+      Text("Starting point; transactions you add from now on adjust it.", variant = Variant.Small)
+    }
+
+    val institutional = type != "cash" && !personal
+    FormPanel(
+      "Details",
+      if (!institutional) null
+      else if (hasDebitCard) "The last 4 digits match “A/c XX1234” alerts, and ATM or card alerts like “Debit Card XX5678”."
+      else "The last 4 digits match alerts like “A/c XX1234” or “card ending 1234”.",
+    ) {
+      if (institutional) {
         BankPicker(
           label = if (type == "loan") "Lender" else if (type == "wallet" || type == "meal_card" || type == "pay_later") "Provider" else "Bank / issuer",
           value = institution,
@@ -213,32 +249,33 @@ fun AccountFormScreen(p: Params) {
           prefer = PREFER[type] ?: emptyList(),
           fallbackIcon = ACCOUNT_ICON[type] ?: "bank",
         )
+        RowDivider()
+      }
+      FormRow(if (personal) "Person" else "Name", name, { name = it }, placeholder = if (personal) "Ravi (college friend)" else NAME_HINT[type] ?: "SBI Savings")
+      if (institutional) {
+        RowDivider()
+        FormRow(if (isCardLike(type)) "Card last 4" else "Account last 4", last4, { last4 = it.filter(Char::isDigit).take(4) }, number = true, placeholder = "1234")
+        if (hasDebitCard) {
+          RowDivider()
+          FormRow("Debit card last 4", cardLast4, { cardLast4 = it.filter(Char::isDigit).take(4) }, number = true, placeholder = "5678")
+        }
       }
     }
 
-    FormSection("Balance") {
-      Field(
-        if (type == "lent") "Amount they owe you" else if (type == "borrowed") "Amount you owe" else if (liability) "Current outstanding" else "Current balance",
-        opening, { opening = it }, prefix = "₹", keyboard = KeyboardType.Text, placeholder = "0",
-        hint = "Starting point; transactions you add from now on adjust it.",
-      )
-      if (isCardLike(type)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Field("Credit limit", limit, { limit = it }, Modifier.weight(1f), prefix = "₹", keyboard = KeyboardType.Decimal, placeholder = "0")
-          Field("Statement day", billingDay, { billingDay = it }, Modifier.weight(1f), keyboard = KeyboardType.Number, maxLength = 2, placeholder = "1–31")
-        }
-        Field(
-          "Payment due day", dueDay, { dueDay = it }, keyboard = KeyboardType.Number, maxLength = 2, placeholder = "1–31",
-          hint = "The day each month the bill must be paid by. Used for reminders.",
-        )
-      }
-      if (type == "loan") {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-          Field("EMI", emi, { emi = it }, Modifier.weight(1f), prefix = "₹", keyboard = KeyboardType.Decimal, placeholder = "24500")
-          Field("Interest % a year", rate, { rate = it }, Modifier.weight(1f), keyboard = KeyboardType.Decimal, placeholder = "8.5")
-        }
-        Field("EMI day", dueDay, { dueDay = it }, keyboard = KeyboardType.Number, maxLength = 2, placeholder = "1–31", hint = "The day the EMI is paid each month.")
-      }
+    if (isCardLike(type)) FormPanel("Card", "The due day drives the bill reminders.") {
+      FormRow("Credit limit", limit, { limit = it }, money = true, placeholder = "0")
+      RowDivider()
+      FormRow("Statement day", billingDay, { billingDay = day(it) }, number = true, placeholder = "1–31")
+      RowDivider()
+      FormRow("Payment due day", dueDay, { dueDay = day(it) }, number = true, placeholder = "1–31")
+    }
+
+    if (type == "loan") FormPanel("Loan") {
+      FormRow("EMI", emi, { emi = it }, money = true, placeholder = "24500")
+      RowDivider()
+      FormRow("Interest a year", rate, { rate = it }, number = true, suffix = "%", placeholder = "8.5")
+      RowDivider()
+      FormRow("EMI day", dueDay, { dueDay = day(it) }, number = true, placeholder = "1–31")
     }
 
     val emiN = num(emi)
@@ -290,30 +327,7 @@ fun AccountFormScreen(p: Params) {
       }
     }
 
-    if (type != "cash" && !personal) {
-      FormSection("SMS matching") {
-        if (hasDebitCard) {
-          Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Field("Account last 4", last4, { last4 = it }, Modifier.weight(1f), keyboard = KeyboardType.Number, maxLength = 4, placeholder = "1234")
-            Field("Debit card last 4", cardLast4, { cardLast4 = it }, Modifier.weight(1f), keyboard = KeyboardType.Number, maxLength = 4, placeholder = "5678")
-          }
-        } else {
-          Field(
-            if (isCardLike(type)) "Card last 4 digits" else "Account last 4 digits", last4, { last4 = it },
-            keyboard = KeyboardType.Number, maxLength = 4, placeholder = "1234",
-          )
-        }
-        Text(
-          if (hasDebitCard) "Matches “A/c XX1234” alerts, and ATM or card alerts like “Debit Card XX5678”."
-          else "Matches bank alerts like “A/c XX1234” or “card ending 1234”.",
-          variant = Variant.Caption, tone = Tone.Subtle,
-        )
-      }
-    }
-
-    FormSection("Notes") {
-      Field("Anything to remember", notes, { notes = it }, multiline = true, placeholder = "Optional")
-    }
+    FormSection { Field("Notes", notes, { notes = it }, multiline = true, placeholder = "Customer ID, branch, anything to remember") }
 
     if (id != null) {
       Box(Modifier.fillMaxWidth().tap { onDelete() }.padding(vertical = 10.dp), Alignment.Center) {

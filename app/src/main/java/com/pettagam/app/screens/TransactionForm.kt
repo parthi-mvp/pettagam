@@ -1,5 +1,23 @@
 package com.pettagam.app.screens
 
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlin.math.sign
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.draw.drawWithContent
+import com.pettagam.app.theme.FontFigures
+import com.pettagam.app.ui.FloatingFooter
+import com.pettagam.app.ui.EdgeBlur
+import com.pettagam.app.ui.DateRow
+import com.pettagam.app.ui.RowDivider
+import com.pettagam.app.ui.FormRow
+import com.pettagam.app.ui.FormPanel
+import com.pettagam.app.ui.glow
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -197,12 +215,13 @@ private val EASE_IN_OUT = CubicBezierEasing(0.42f, 0f, 0.58f, 1f)
 /** JS `String(n)`: 450 → "450", 450.5 → "450.5". */
 private fun jsNumber(n: Double) = if (n % 1.0 == 0.0 && kotlin.math.abs(n) < 1e15) n.toLong().toString() else n.toString()
 
-/** Fades its content in once, when it first appears (Reanimated's FadeIn entering). */
+/** Fades (and slides, `dir`) its content in once, when it first appears. */
 @Composable
-private fun FadeIn(content: @Composable ColumnScope.() -> Unit) {
+private fun FadeIn(dir: Int = 0, content: @Composable ColumnScope.() -> Unit) {
   val a = remember { Animatable(0f) }
-  LaunchedEffect(Unit) { a.animateTo(1f, tween(SWITCH_MS)) }
-  Column(Modifier.fillMaxWidth().graphicsLayer { alpha = a.value }, content = content)
+  LaunchedEffect(Unit) { a.animateTo(1f, tween(SWITCH_MS + 120, easing = FastOutSlowInEasing)) }
+  // `dir`: slides in from that side (1 = from the right), as the type switch moved.
+  Column(Modifier.fillMaxWidth().graphicsLayer { alpha = a.value; translationX = (1f - a.value) * dir * 40.dp.toPx() }, content = content)
 }
 
 /** The bill photo as base64 JPEG at quality 50, upright. */
@@ -253,8 +272,6 @@ fun TransactionFormScreen(p: Params) {
   val scroll = rememberScrollState()
   var heroHeight by remember { mutableIntStateOf(0) }
   var tabWidth by remember { mutableIntStateOf(0) }
-  // While the tag box has focus the sticky Save bar steps aside, so the keyboard + bar don't cover suggestions.
-  var tagFocused by remember { mutableStateOf(false) }
   // How it was paid. Until the user picks, it follows the method they use most on this account.
   var via by rememberSaveable { mutableStateOf<String?>(null) }
   var viaTouched by rememberSaveable { mutableStateOf(false) }
@@ -508,24 +525,55 @@ fun TransactionFormScreen(p: Params) {
 
   val topInset = WindowInsets.statusBars.getTop(density)
   val gap = with(density) { 8.dp.toPx() }
-  val scrolled by remember(topInset) { derivedStateOf { heroHeight > 0 && scroll.value > heroHeight - topInset - gap } }
+  // Collapsed once the header's amount has gone under the slim bar that takes its place.
+  val barPx = with(density) { 64.dp.toPx() }
+  // 0 → 1 as the header scrolls under the slim bar: everything about the collapse follows the finger, not a threshold.
+  fun collapse() = if (heroHeight <= 0) 0f else (scroll.value / (heroHeight - topInset - barPx - gap).coerceAtLeast(1f)).coerceIn(0f, 1f)
+  val scrolled by remember(topInset) { derivedStateOf { collapse() > 0.75f } }
+  val barOn by remember(topInset) { derivedStateOf { collapse() > 0.45f } }
+  // Which way the type moved (Expense → Income is right): the categories slide in from that side.
+  val lastType = remember { intArrayOf(typeIndex) }
+  val dir = remember(typeIndex) { (typeIndex - lastType[0]).sign.also { lastType[0] = typeIndex } }
+  val page = rememberGraphicsLayer()
+  val keyboard = WindowInsets.isImeVisible
+  // Closing the keyboard leaves the field too: a tag typed but not confirmed is added then, before Save can be tapped.
+  // Only on closing, or it would take the focus from the amount as the form opens.
+  val focus = LocalFocusManager.current
+  val wasOpen = remember { booleanArrayOf(false) }
+  LaunchedEffect(keyboard) {
+    if (wasOpen[0] && !keyboard) focus.clearFocus()
+    wasOpen[0] = keyboard
+  }
   // Light icons on the dark header; dark ones once the light page colour is behind the status bar.
   if (!(scrolled && !c.dark)) LightStatusBar()
 
   Box(Modifier.fillMaxSize().background(c.canvas)) {
-    Column(Modifier.fillMaxSize()) {
-      Column(Modifier.weight(1f).fillMaxWidth().let { if (tagFocused) it.imePadding() else it }.verticalScroll(scroll)) {
+    Column(Modifier.fillMaxSize().drawWithContent { page.record { this@drawWithContent.drawContent() }; drawLayer(page) }.background(c.canvas)) {
+      Column(Modifier.weight(1f).fillMaxWidth().imePadding().verticalScroll(scroll)) {
         // No bottom padding: the panel's -24dp offset below leaves its 24dp (RN: -mt-6 + paddingBottom 24).
         // Hero: what kind, and how much.
         Box(Modifier.fillMaxWidth().clipToBounds().onSizeChanged { heroHeight = it.height }) {
           // All three backdrops stay drawn. The picked one comes to the top and fades in; the others drop out
           // only after it has covered them (delay), so a switch never shows a gap or a flat flash.
-          for (o in TYPES) {
-            val on = o.value == type
-            val a by animateFloatAsState(if (on) 1f else 0f, if (on) tween(SWITCH_MS, easing = EASE_IN_OUT) else tween(0, SWITCH_MS), label = "hero")
-            HeroBackdrop(Modifier.matchParentSize().zIndex(if (on) 1f else 0f).graphicsLayer { alpha = a }, HERO_TINT[o.value]?.map { hex(it) })
-          }
-          Column(Modifier.zIndex(2f).fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 48.dp)) {
+          // One backdrop whose colours blend into the new type's: no layers crossfading, so no flash.
+          val tints = HERO_TINT[type]?.map { hex(it) } ?: listOf(c.heroTile, c.heroTop, c.hero)
+          val blend = tween<Color>(SWITCH_MS * 2, easing = EASE_IN_OUT)
+          val t0 by animateColorAsState(tints[0], blend, label = "hero0")
+          val t1 by animateColorAsState(tints[1], blend, label = "hero1")
+          val t2 by animateColorAsState(tints[2], blend, label = "hero2")
+          // Slides away slower than the page: depth.
+          HeroBackdrop(Modifier.matchParentSize().graphicsLayer { translationY = scroll.value * 0.45f }, listOf(t0, t1, t2))
+          Column(
+            Modifier.zIndex(2f).fillMaxWidth().graphicsLayer {
+              // Shrinks, drifts and fades as it goes, handing over to the slim bar.
+              val p = collapse()
+              translationY = scroll.value * 0.35f
+              alpha = (1f - p * 1.4f).coerceIn(0f, 1f)
+              val s = 1f - 0.12f * p
+              scaleX = s; scaleY = s
+              transformOrigin = TransformOrigin(0.5f, 1f)
+            }.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 48.dp),
+          ) {
             Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
               BackButton(tone = "hero")
               Text(if (existing != null) "Edit $noun" else "Add $noun", variant = Variant.Heading, tone = Tone.OnHero)
@@ -569,7 +617,9 @@ fun TransactionFormScreen(p: Params) {
 
         // Sheet: rounded panel that overlaps the hero.
         Column(
-          Modifier.offset(y = (-24).dp).fillMaxWidth().background(c.canvas, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).padding(start = 16.dp, end = 16.dp, top = 20.dp),
+          Modifier.offset(y = (-24).dp).fillMaxWidth().background(c.canvas, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).navigationBarsPadding()
+            // Room under the last field for the floating Save button.
+            .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 120.dp),
           Arrangement.spacedBy(20.dp),
         ) {
           if (ai && describeParam != null && id == null) {
@@ -582,9 +632,24 @@ fun TransactionFormScreen(p: Params) {
             }
           }
 
+          // AI first: a bill fills everything below.
+          if (ai && id == null) {
+            Row(
+              Modifier.fillMaxWidth().pressable(0.98f, enabled = !filling, label = "Scan a bill with AI") { scanSheet.present() }.glow(c.primary).padding(horizontal = 14.dp, vertical = 12.dp),
+              Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+            ) {
+              IconTile("ms:document_scanner", color = c.primary, size = 40)
+              Column(Modifier.weight(1f)) {
+                Text(if (filling) "Reading the bill…" else "Scan a bill", weight = 600)
+                Text("Snap or pick a photo; AI fills the form", variant = Variant.Small, maxLines = 1)
+              }
+              if (filling) AiThinking() else Icon("ms:auto_awesome", 18, c.primary)
+            }
+          }
+
           if (type != "transfer") {
             key(type) {
-              FadeIn {
+              FadeIn(dir) {
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                   Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                     GroupLabel("Category")
@@ -616,20 +681,33 @@ fun TransactionFormScreen(p: Params) {
             }
           }
 
-          // When and where from.
+          // When, where from and who: one panel of rows, each a tap to change.
           Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
             val accs = accounts ?: emptyList()
             if (accs.isEmpty()) Text("No accounts yet. Add one from More → Accounts.", variant = Variant.Muted)
-            else if (type == "transfer") FadeIn {
-              Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                AccountPicker("From", accs, accountId) { chosenAccountId = it }
-                AccountPicker("To (e.g. the card being paid)", accs, toAccountId) { toAccountId = it }
+            FormPanel("Details") {
+              if (accs.isNotEmpty()) {
+                if (type == "transfer") {
+                  AccountPicker("From", accs, accountId, { chosenAccountId = it }, row = true)
+                  RowDivider()
+                  AccountPicker("To", accs, toAccountId, { toAccountId = it }, row = true)
+                } else AccountPicker(if (type == "income") "Into" else "Paid from", accs, accountId, { chosenAccountId = it }, row = true)
+                RowDivider()
               }
-            }
-            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-              Box(Modifier.weight(1f)) { DateField("Date", date, { date = it }) }
-              if (type != "transfer" && accs.isNotEmpty()) {
-                Box(Modifier.weight(1f)) { AccountPicker(if (type == "income") "Into" else "Paid from", accs, accountId) { chosenAccountId = it } }
+              DateRow("Date", date, { date = it })
+              val now = System.currentTimeMillis()
+              val today = toInputDate(now)
+              val yesterday = toInputDate(now - 86_400_000L)
+              Chips(
+                listOf(Choice(today, "Today"), Choice(yesterday, "Yesterday")), date.takeIf { it == today || it == yesterday },
+                { haptic.selection(); date = it }, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+              )
+              if (type != "transfer") {
+                RowDivider()
+                FormRow(
+                  if (type == "income") "From" else "Paid to", merchant, { merchant = it },
+                  placeholder = if (type == "income") "Salary, refund…" else "Swiggy, Indian Oil…",
+                )
               }
             }
             if (viaChoices.isNotEmpty()) {
@@ -642,18 +720,11 @@ fun TransactionFormScreen(p: Params) {
                 label = when (type) { "income" -> "Received via"; "transfer" -> "Moved via"; else -> "Paid via" },
               )
             }
-            if (type != "transfer") {
-              Field(
-                if (type == "income") "From / payer" else "Merchant / payee", merchant, { merchant = it },
-                placeholder = if (type == "income") "Salary, refund…" else "Swiggy, Indian Oil…",
-              )
-            }
             Field("Note", note, { note = it }, multiline = true, placeholder = "Lunch with team")
             TagField(
               value = tags,
               onChange = { tags = it },
               aiHints = aiTags,
-              onFocusChange = { tagFocused = it },
               aiSuggest = if (ai) { names ->
                 val kind = if (type == "income") "income" else "expense"
                 val mine = (categories ?: emptyList()).filter { it.kind == kind }
@@ -673,27 +744,6 @@ fun TransactionFormScreen(p: Params) {
             )
           }
 
-          if (ai && id == null) {
-            val dash = c.lineStrong
-            Row(
-              Modifier.fillMaxWidth().pressable(0.98f, enabled = !filling, label = "Scan a bill with AI") { scanSheet.present() }
-                .drawBehind {
-                  val w = 1.5.dp.toPx()
-                  drawRoundRect(
-                    dash, Offset(w / 2, w / 2), GeoSize(size.width - w, size.height - w), CornerRadius(14.dp.toPx()),
-                    style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))),
-                  )
-                }.padding(horizontal = 14.dp, vertical = 12.dp),
-              Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
-            ) {
-              IconTile("camera", size = 32)
-              Column(Modifier.weight(1f)) {
-                Text(if (filling) "Reading the bill…" else "Scan a bill", weight = 500)
-                Text("Snap a photo or pick one; AI fills the form", variant = Variant.Small, maxLines = 1)
-              }
-            }
-          }
-
           Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
             val ex = existing
             if (ex != null && ex.type != "transfer" && investments?.any { it.type != "chit" } == true) {
@@ -711,16 +761,32 @@ fun TransactionFormScreen(p: Params) {
           }
         }
       }
-      if (!tagFocused) {
-        StickyFooter {
-          Button("${if (existing != null) "Save changes" else "Save $noun"}${if (amt != 0.0) " · ${money(amt)}" else ""}", { onSave() }, size = com.pettagam.app.ui.ButtonSize.Lg, fullWidth = true)
+    }
+    // The header, collapsed: a slim blurred bar with what it is and how much, once the big one has scrolled away.
+    if (barOn) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().graphicsLayer { alpha = ((collapse() - 0.45f) / 0.55f).coerceIn(0f, 1f) }) {
+      EdgeBlur(page, top = true, Modifier.matchParentSize())
+      Row(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 18.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+      ) {
+        BackButton()
+        // The amount rises into the bar from below, a little large, as if the header's had shrunk into it.
+        Column(Modifier.weight(1f).graphicsLayer {
+          val k = ((collapse() - 0.45f) / 0.55f).coerceIn(0f, 1f)
+          translationY = (1f - k) * 18.dp.toPx()
+          val s = 1.15f - 0.15f * k
+          scaleX = s; scaleY = s
+          transformOrigin = TransformOrigin(0f, 0.5f)
+        }) {
+          Text(if (existing != null) "Edit $noun" else "Add $noun", variant = Variant.Small, maxLines = 1)
+          Text(money(amt), weight = 600, px = 22, line = 28, letterSpacing = -0.5, family = FontFigures, maxLines = 1)
         }
       }
     }
-    // Behind the status bar: nothing while the header is in view, so its background runs up under the status
-    // bar; once the header has scrolled away, the page colour fades in so content never shows through.
-    val strip by animateFloatAsState(if (scrolled) 1f else 0f, tween(150), label = "strip")
-    Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).alpha(strip).background(c.canvas))
+    // Save floats over the page like the other forms; it steps aside while typing, leaving the room to the keyboard.
+    if (!keyboard) FloatingFooter(page, Modifier.align(Alignment.BottomCenter)) {
+      Button("${if (existing != null) "Save changes" else "Save $noun"}${if (amt != 0.0) " · ${money(amt)}" else ""}", { onSave() }, size = com.pettagam.app.ui.ButtonSize.Lg, fullWidth = true)
+    }
   }
 
   Sheet(catSheet, title = if (type == "income") "Income category" else "Expense category", scrollable = true) {

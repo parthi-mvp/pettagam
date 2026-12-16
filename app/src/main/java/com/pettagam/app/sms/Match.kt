@@ -1,5 +1,6 @@
 package com.pettagam.app.sms
 
+import com.pettagam.app.lib.toInputDate
 import com.pettagam.app.db.Account
 import com.pettagam.app.db.isCardLike
 import kotlin.math.abs
@@ -62,3 +63,53 @@ const val PAYMENT_TWIN_MS = 3 * 86_400_000L
 
 fun isPaymentTwin(seen: List<SeenPayment>, amount: Double, date: Long) =
   seen.any { abs(it.amount - amount) < 0.005 && abs(it.date - date) <= PAYMENT_TWIN_MS }
+
+/**
+ * An entry an email or SMS may also be about. `used`: it already has its alert from this channel (or came from it), so
+ * only proof that it's the very same payment makes another alert its twin.
+ */
+class KnownEntry(val type: String, val accountId: String?, val toAccountId: String?, val amount: Double, val date: Long, val typed: Boolean, note: String?, var used: Boolean = false) {
+  val marks = paymentMarks(note)
+}
+
+private val REF = Regex("(?<![0-9])[0-9]{12}(?![0-9])")
+// HDFC glues it to the date: "2026-12-04:10:11:12".
+private val SECOND = Regex("(?:^|[^0-9:]|-[0-9]{2}:)([0-2]?[0-9]:[0-5][0-9]:[0-5][0-9])(?![0-9:])")
+
+/** What names one payment: its 12-digit UPI / IMPS references, and the exact second the bank gives for it. */
+class PaymentMarks(val refs: Set<String>, val seconds: Set<String>)
+
+fun paymentMarks(text: String?) = PaymentMarks(
+  REF.findAll(text ?: "").map { it.value }.toSet(), SECOND.findAll(text ?: "").map { it.groupValues[1].padStart(8, '0') }.toSet(),
+)
+
+private const val TWIN_ALERT_MS = 12 * 3_600_000L
+private const val TWIN_NO_ACCOUNT_MS = 2 * 3_600_000L
+
+/**
+ * Is this alert the same payment as an entry already here? Always: the same amount moving the same way on the same
+ * account (one reference covers both sides of a transfer between your own accounts, and those are two entries).
+ * Then a shared reference or the same exact second is proof, however many alerts a bank sends about it. Without
+ * proof, being close in time (the same day for entries typed by hand: their time is a guess) counts once per entry,
+ * so two real payments of the same amount stay two.
+ */
+fun claimTwin(known: List<KnownEntry>, p: ParsedSms, accountId: String?, sms: RawSms): Boolean {
+  val marks = paymentMarks(sms.body)
+  fun sameMove(k: KnownEntry) = abs(k.amount - p.amount) < 0.005 && when {
+    accountId == null || k.accountId == null -> k.type == p.type
+    p.type == "expense" -> k.type != "income" && k.accountId == accountId
+    else -> (k.type == "income" && k.accountId == accountId) || (k.type == "transfer" && k.toAccountId == accountId)
+  }
+  fun gap(k: KnownEntry) = abs(k.date - sms.date)
+  val same = known.filter(::sameMove)
+  val proven = same.filter { k -> k.marks.refs.any { it in marks.refs } || (gap(k) <= 2 * TWIN_ALERT_MS && k.marks.seconds.any { it in marks.seconds }) }
+  val hit = proven.firstOrNull() ?: same.filter { k ->
+    !k.used && (marks.refs.isEmpty() || k.marks.refs.isEmpty()) && when { // two different references: two payments
+      accountId == null -> gap(k) <= TWIN_NO_ACCOUNT_MS
+      k.typed -> toInputDate(k.date) == toInputDate(sms.date)
+      else -> gap(k) <= TWIN_ALERT_MS
+    }
+  }.minByOrNull(::gap) ?: return false
+  hit.used = true
+  return true
+}

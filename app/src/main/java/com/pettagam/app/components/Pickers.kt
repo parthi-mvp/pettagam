@@ -1,18 +1,23 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.ui.RadiusCard
+import com.pettagam.app.lib.money
+import com.pettagam.app.db.isLiability
+import com.pettagam.app.db.accountBalances
+import com.pettagam.app.ui.glow
+import com.pettagam.app.ui.PickRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -92,15 +97,23 @@ private fun PickerRow(label: String, text: String, icon: String, set: Boolean, o
 private val ACCOUNT_ORDER = ACCOUNT_TYPE_ORDER
 
 val ACCOUNT_ICON: Map<String, String> = mapOf(
-  "bank" to "bank", "overdraft" to "bank", "credit_card" to "card", "pay_later" to "card", "wallet" to "coin", "meal_card" to "coffee",
-  "fastag" to "fuel", "cash" to "coin", "loan" to "receipt", "lent" to "refund", "borrowed" to "transfer",
+  "bank" to "ms:account_balance", "overdraft" to "ms:money_off", "credit_card" to "ms:payment", "pay_later" to "ms:event_upcoming",
+  "wallet" to "ms:account_balance_wallet", "meal_card" to "ms:restaurant", "fastag" to "ms:local_taxi", "cash" to "ms:payments",
+  "loan" to "ms:request_quote", "lent" to "ms:call_made", "borrowed" to "ms:call_received",
+)
+
+/** Each account kind's tint, by family (banks blue, cards violet, wallets teal, cash green, loans and people red). */
+val ACCOUNT_TYPE_COLOR: Map<String, String> = mapOf(
+  "bank" to "#1D6FE0", "overdraft" to "#1D6FE0", "credit_card" to "#7A5AF8", "pay_later" to "#7A5AF8",
+  "wallet" to "#0E9AA7", "meal_card" to "#0E9AA7", "fastag" to "#0E9AA7", "cash" to "#12A150",
+  "loan" to "#E4572E", "lent" to "#E4572E", "borrowed" to "#E4572E",
 )
 
 private class AccountGroup(val title: String, val accounts: List<Account>)
 
 /** Account chooser: same closed row; the sheet lists accounts grouped by type with bank · ••last4 under each. */
 @Composable
-fun AccountPicker(label: String, accounts: List<Account>, value: String?, onChange: (String) -> Unit) {
+fun AccountPicker(label: String, accounts: List<Account>, value: String?, onChange: (String) -> Unit, row: Boolean = false) {
   val sheet = rememberSheetRef()
   val usage = useUsage("account_id")
   var query by remember { mutableStateOf("") }
@@ -120,25 +133,61 @@ fun AccountPicker(label: String, accounts: List<Account>, value: String?, onChan
     sheet.dismiss()
   }
 
+  // `row`: a row of a FormPanel (label left, the account right) instead of a labelled box.
+  if (row) PickRow(label, current?.name, { sheet.present() }, "Choose an account") {
+    BankLogo(institution = current?.institution, fallback = ACCOUNT_ICON[current?.type] ?: "bank", size = 26)
+  }
   Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-    Text(label, variant = Variant.Small)
-    PickerRow(
+    if (!row) Text(label, variant = Variant.Small)
+    if (!row) PickerRow(
       label, if (current != null) current.name + (if (!current.last4.isNullOrEmpty()) " ••${current.last4}" else "") else "Choose an account",
       if (current != null) ACCOUNT_ICON[current.type] ?: "bank" else "bank", current != null, { sheet.present() },
       if (current != null) ({ BankLogo(institution = current.institution, fallback = ACCOUNT_ICON[current.type] ?: "bank", size = 28) }) else null,
     )
-    Sheet(sheet, title = label, scrollable = true) {
-      Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
-        if (accounts.size > SEARCH_FROM_ACCOUNTS) SearchBox(query, { query = it }, "Search accounts")
-        for (g in groups) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-          Text(g.title, Modifier.padding(horizontal = 4.dp), Variant.Eyebrow)
-          for (a in g.accounts) OptionRow(
-            a.name, { pick(a.id) }, subtitle = listOf(a.institution, if (!a.last4.isNullOrEmpty()) "••${a.last4}" else null).filter { !it.isNullOrEmpty() }.joinToString(" · "),
-            active = a.id == value,
-          ) { BankLogo(institution = a.institution, fallback = ACCOUNT_ICON[a.type] ?: "bank") }
+    Sheet(sheet, title = label, scrollable = true, height = 0.7f) {
+      val balances = useLiveQuery(listOf("accounts", "transactions")) { accountBalances(it) }.data ?: emptyMap()
+      fun worth(a: Account) = balances[a.id]?.let { b -> if (isLiability(a.type)) "${money(b)} owed" else money(b) }
+      if (accounts.size > SEARCH_FROM_ACCOUNTS) SearchBox(query, { query = it }, "Search accounts")
+      for (g in groups) Column(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(6.dp)) {
+        Text(g.title, Modifier.padding(horizontal = 4.dp), Variant.Eyebrow)
+        // Lit cards, two to a row: the ones you use most, or every account when there are only a few.
+        if ((g === groups.first() && top.isNotEmpty()) || accounts.size <= SEARCH_FROM_ACCOUNTS) for (row in g.accounts.chunked(2)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+          for (a in row) AccountCardTile(a, worth(a), a.id == value, Modifier.weight(1f)) { pick(a.id) }
+          if (row.size == 1) Spacer(Modifier.weight(1f))
         }
-        if (groups.isEmpty()) NoMatch("account", query)
+        else for (a in g.accounts) OptionRow(
+          a.name, { pick(a.id) }, subtitle = listOf(a.institution, if (!a.last4.isNullOrEmpty()) "••${a.last4}" else null).filter { !it.isNullOrEmpty() }.joinToString(" · "),
+          active = a.id == value,
+          trailing = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              worth(a)?.let { Text(it, variant = Variant.Small, weight = 600, tone = Tone.Default, tabular = true, maxLines = 1) }
+              if (a.id == value) Icon("check", 18, theme.primary, 2.2f)
+            }
+          },
+        ) { BankLogo(institution = a.institution, fallback = ACCOUNT_ICON[a.type] ?: "bank") }
       }
+      if (groups.isEmpty()) NoMatch("account", query)
+    }
+  }
+}
+
+/** An account as a lit card: its type's colour, logo, name and ••last4, and what's in it. */
+@Composable
+private fun AccountCardTile(a: Account, worth: String?, on: Boolean, modifier: Modifier, onPress: () -> Unit) {
+  val tint = ACCOUNT_TYPE_COLOR[a.type]?.let { hex(it) } ?: theme.primary
+  Column(
+    modifier.pressable(0.97f, label = a.name, selected = on, onPress = onPress).glow(tint)
+      .let { if (on) it.border(1.5.dp, tint, RadiusCard) else it }.height(112.dp).padding(12.dp),
+    Arrangement.SpaceBetween,
+  ) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Top) {
+      BankLogo(institution = a.institution, fallback = ACCOUNT_ICON[a.type] ?: "bank", size = 34)
+      if (on) Icon("check", 18, tint, 2.2f)
+      else if (!a.last4.isNullOrEmpty()) Text("••${a.last4}", variant = Variant.Caption, tabular = true)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+      Text(a.name, weight = 600, maxLines = 1)
+      if (worth != null) Text(worth, variant = Variant.Small, tabular = true, maxLines = 1)
     }
   }
 }
@@ -185,13 +234,16 @@ fun CategoryTile(option: Option, active: Boolean, budget: BudgetStatus? = null, 
   val shape = RoundedCornerShape(12.dp)
   val label = if (budget != null) "${option.label}, ${if (budget.state == "over") "over budget" else "${(budget.used * 100).roundToInt()}% of budget used"}" else option.label
   Column(
-    modifier.fillMaxWidth(0.23f).pressable(0.95f, label = label, role = Role.RadioButton, selected = active, onPress = onPress).clip(shape)
-      .background(if (active) color.copy(alpha = 0x1f / 255f) else theme.surface).border(1.5.dp, if (active) color else Color.Transparent, shape)
+    modifier.fillMaxWidth(0.23f).pressable(0.95f, label = label, role = Role.RadioButton, selected = active, onPress = onPress)
+      // Each lit faintly in its colour; the picked one filled with it and edged.
+      .glow(color, shape = shape).let { if (active) it.background(color.copy(alpha = 0.14f), shape).border(1.5.dp, color, shape) else it }
       .padding(horizontal = 4.dp, vertical = 8.dp),
     Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
   ) {
     IconTile(categoryIcon(option.label, null, option.icon), color = option.color?.let { hex(it) }, size = 30)
-    Text(option.label, variant = Variant.Caption, align = TextAlign.Center, tone = Tone.Default, weight = if (active) 500 else 400, maxLines = 2)
+    // A single long word ("Subscriptions") shrinks to fit; on two lines it would break in the middle.
+    val word = ' ' !in option.label
+    Text(option.label, Modifier.fillMaxWidth(), Variant.Caption, align = TextAlign.Center, tone = Tone.Default, weight = if (active) 500 else 400, maxLines = if (word) 1 else 2, fit = word)
     if (budget != null) BudgetBar(budget.used, budget.state, thin = true, modifier = Modifier.fillMaxWidth(0.6f))
   }
 }
@@ -252,49 +304,6 @@ fun CategoryGrid(
       Text("Add “$typed” as a category", Modifier.weight(1f), weight = 500, tone = Tone.Primary, maxLines = 1)
     }
     if (createKind != null) CategoryCreateSheet(createSheet, onCreated = created)
-  }
-}
-
-/**
- * Accounts as compact two-column tiles (logo, name, type · ••digits), for picking inside another
- * sheet. Accounts the SMS `digits` match come first and say so, then the ones you use most.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun AccountGrid(accounts: List<Account>, value: String?, onPick: (String) -> Unit, digits: String? = null) {
-  val c = theme
-  val usage = useUsage("account_id")
-  var query by remember { mutableStateOf("") }
-  val q = query.trim().lowercase()
-  fun matches(a: Account) = !digits.isNullOrEmpty() && (a.last4 == digits || a.cardLast4 == digits)
-  val sorted = accounts.filter { accountHit(it, q) }.sortedWith(
-    compareByDescending<Account> { matches(it) }.thenByDescending { usage[it.id] ?: 0 }.thenBy { ACCOUNT_ORDER.indexOf(it.type) },
-  )
-  if (accounts.isEmpty()) return Text("Add an account first (More → Accounts).", variant = Variant.Small)
-  Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-    if (accounts.size > SEARCH_FROM_ACCOUNTS) SearchBox(query, { query = it }, "Search accounts")
-    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-      for (a in sorted) {
-        val active = a.id == value
-        val digitsText = if (!a.last4.isNullOrEmpty()) "••${a.last4}" else null
-        val sub = if (matches(a)) "Matches ••$digits" else listOf(ACCOUNT_TYPE_LABELS[a.type], digitsText).filter { !it.isNullOrEmpty() }.joinToString(" · ")
-        val shape = RoundedCornerShape(12.dp)
-        Row(
-          Modifier.fillMaxWidth(0.485f)
-            .pressable(0.97f, label = "${a.name}${if (!a.last4.isNullOrEmpty()) ", ending ${a.last4}" else ""}${if (matches(a)) ", matches the SMS" else ""}", role = Role.RadioButton, selected = active) { onPick(a.id) }
-            .clip(shape).background(if (active) c.primarySoft else c.surface).border(1.dp, if (active) c.primary else c.line, shape).padding(8.dp),
-          Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-        ) {
-          BankLogo(institution = a.institution, fallback = ACCOUNT_ICON[a.type] ?: "bank", size = 28)
-          Column(Modifier.weight(1f)) {
-            Text(a.name, weight = 500, color = if (active) c.primaryFg else null, maxLines = 1)
-            Text(sub, variant = Variant.Caption, tone = if (matches(a)) Tone.Brass else null, maxLines = 1)
-          }
-          if (active) Box(Modifier.size(16.dp).background(c.primary, CircleShape), Alignment.Center) { Icon("check", 10, c.onPrimary, 3f) }
-        }
-      }
-    }
-    if (q.isNotEmpty() && sorted.isEmpty()) NoMatch("account", query)
   }
 }
 
@@ -360,37 +369,51 @@ private val ACCOUNT_HINT = mapOf(
 val ACCOUNT_TYPE_OPTIONS: List<PickerOption> = ACCOUNT_ORDER.map { PickerOption(it, ACCOUNT_TYPE_LABELS.getValue(it), ACCOUNT_ICON.getValue(it), ACCOUNT_HINT[it]) }
 
 private val INVESTMENT_META: Map<String, Pair<String, String>> = mapOf(
-  "fd" to ("bank" to "Lump sum at a fixed rate"),
-  "rd" to ("repeat" to "Fixed amount every month"),
-  "chit" to ("chit" to "Monthly installments, auction prize"),
-  "stock" to ("trend" to "Shares in your demat account"),
-  "mutual_fund" to ("pie" to "SIP or lump sum"),
-  "gold" to ("coin" to "Jewellery, coins, digital gold or SGB"),
-  "ppf" to ("lock" to "Public Provident Fund, 15 years"),
-  "epf" to ("lock" to "Employee Provident Fund"),
-  "nps" to ("lock" to "National Pension System"),
-  "bond" to ("receipt" to "Government or corporate bonds"),
-  "real_estate" to ("house" to "Land, flat or house"),
-  "crypto" to ("coin" to "Bitcoin and other coins"),
-  "other" to ("bulb" to "Anything else you hold"),
-  "corporate_fd" to ("bank" to "Bajaj, Shriram, Mahindra Finance deposits"),
-  "po_td" to ("mail" to "Post office deposit, 1 to 5 years"),
-  "po_mis" to ("mail" to "Monthly interest from the post office"),
-  "nsc" to ("mail" to "National Savings Certificate, 5 years"),
-  "kvp" to ("mail" to "Doubles over a fixed term"),
-  "scss" to ("mail" to "Quarterly interest, age 60+"),
-  "ssy" to ("heart" to "For a girl child, up to ₹1.5 lakh a year"),
-  "apy" to ("lock" to "Government pension for a fixed monthly amount"),
-  "etf" to ("trend" to "Index, gold or silver ETFs"),
-  "reit" to ("house" to "Embassy, Mindspace, Brookfield, Nexus"),
-  "invit" to ("trend" to "Infrastructure investment trusts"),
-  "us_stock" to ("trend" to "Through Vested, INDmoney and others"),
-  "esop" to ("gift" to "Employer stock options and RSUs"),
-  "digital_gold" to ("coin" to "Gold bought in an app, by the gram"),
-  "sgb" to ("coin" to "Holdings only; no new issues since 2025"),
-  "silver" to ("coin" to "Coins, bars or digital silver"),
-  "lic" to ("lock" to "Endowment or money-back policy"),
-  "ulip" to ("lock" to "Insurance plus market-linked fund"),
+  "fd" to ("ms:account_balance" to "Lump sum at a fixed rate"),
+  "rd" to ("ms:event_repeat" to "Fixed amount every month"),
+  "chit" to ("ms:groups" to "Monthly installments, auction prize"),
+  "stock" to ("ms:candlestick_chart" to "Shares in your demat account"),
+  "mutual_fund" to ("ms:pie_chart" to "SIP or lump sum"),
+  "gold" to ("ms:diamond" to "Jewellery, coins, digital gold or SGB"),
+  "ppf" to ("ms:savings" to "Public Provident Fund, 15 years"),
+  "epf" to ("ms:badge" to "Employee Provident Fund"),
+  "nps" to ("ms:beach_access" to "National Pension System"),
+  "bond" to ("ms:receipt_long" to "Government or corporate bonds"),
+  "real_estate" to ("ms:home_work" to "Land, flat or house"),
+  "crypto" to ("ms:currency_bitcoin" to "Bitcoin and other coins"),
+  "other" to ("ms:category" to "Anything else you hold"),
+  "corporate_fd" to ("ms:corporate_fare" to "Bajaj, Shriram, Mahindra Finance deposits"),
+  "po_td" to ("ms:local_post_office" to "Post office deposit, 1 to 5 years"),
+  "po_mis" to ("ms:calendar_month" to "Monthly interest from the post office"),
+  "nsc" to ("ms:workspace_premium" to "National Savings Certificate, 5 years"),
+  "kvp" to ("ms:filter_2" to "Doubles over a fixed term"),
+  "scss" to ("ms:elderly" to "Quarterly interest, age 60+"),
+  "ssy" to ("ms:girl" to "For a girl child, up to ₹1.5 lakh a year"),
+  "apy" to ("ms:payments" to "Government pension for a fixed monthly amount"),
+  "etf" to ("ms:stacked_line_chart" to "Index, gold or silver ETFs"),
+  "reit" to ("ms:apartment" to "Embassy, Mindspace, Brookfield, Nexus"),
+  "invit" to ("ms:factory" to "Infrastructure investment trusts"),
+  "us_stock" to ("ms:public" to "Through Vested, INDmoney and others"),
+  "esop" to ("ms:work" to "Employer stock options and RSUs"),
+  "digital_gold" to ("ms:smartphone" to "Gold bought in an app, by the gram"),
+  "sgb" to ("ms:military_tech" to "Holdings only; no new issues since 2025"),
+  "silver" to ("ms:toll" to "Coins, bars or digital silver"),
+  "lic" to ("ms:health_and_safety" to "Endowment or money-back policy"),
+  "ulip" to ("ms:shield" to "Insurance plus market-linked fund"),
+)
+
+/** Each kind's tint, by family (deposits blue, post office red, retirement violet, market green, gold amber, insurance pink): icon in it, tile a soft wash. */
+val INVESTMENT_TYPE_COLOR: Map<String, String> = mapOf(
+  "fd" to "#1D6FE0", "rd" to "#1D6FE0", "corporate_fd" to "#1D6FE0",
+  "po_td" to "#E4572E", "po_mis" to "#E4572E", "nsc" to "#E4572E", "kvp" to "#E4572E", "scss" to "#E4572E", "ssy" to "#E4572E",
+  "ppf" to "#7A5AF8", "epf" to "#7A5AF8", "nps" to "#7A5AF8", "apy" to "#7A5AF8",
+  "mutual_fund" to "#12A150", "stock" to "#12A150", "etf" to "#12A150", "reit" to "#12A150", "invit" to "#12A150", "bond" to "#12A150", "us_stock" to "#12A150", "esop" to "#12A150",
+  "gold" to "#C98A0B", "digital_gold" to "#C98A0B", "sgb" to "#C98A0B", "silver" to "#C98A0B",
+  "lic" to "#D6336C", "ulip" to "#D6336C",
+  "chit" to "#0E9AA7",
+  "real_estate" to "#A1745F",
+  "crypto" to "#F7931A",
+  "other" to "#8A94A6",
 )
 
 val INVESTMENT_TYPE_OPTIONS: List<PickerOption> = INVESTMENT_TYPE_LABELS.map { (t, label) ->
@@ -437,21 +460,36 @@ fun BankPicker(label: String, value: String, onChange: (String) -> Unit, prefer:
 
   val exact = groups.any { g -> g.banks.any { it.name.lowercase() == q } }
 
-  Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-    Text(label, variant = Variant.Small)
-    PickerRow(
-      label, current?.name ?: value.ifEmpty { "Choose bank or issuer" }, fallbackIcon, value.isNotEmpty(), { sheet.present() },
-      if (value.isNotEmpty()) ({ BankLogo(institution = value, fallback = fallbackIcon, size = 28) }) else null,
-    )
-    Sheet(sheet, title = label, scrollable = true) {
-      Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
-        SearchBox(query, { query = it }, "Search banks, cards, wallets")
-        if (q.isNotEmpty() && !exact) OptionRow("Use “${query.trim()}”", { pick(query.trim()) }, subtitle = "Not in the list (co-op bank, other)") { BankLogo(fallback = fallbackIcon, size = 36) }
-        for (g in groups) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
-          Text(g.title, Modifier.padding(horizontal = 4.dp), Variant.Eyebrow)
-          for (b in g.banks) OptionRow(b.name, { pick(b.name) }, active = current?.id == b.id) { BankLogo(bank = b, size = 36) }
-        }
+  // A row of a FormPanel, like the name under it.
+  PickRow(label, current?.short ?: value.ifEmpty { null }, { sheet.present() }) { BankLogo(institution = value, fallback = fallbackIcon, size = 26) }
+  Sheet(sheet, title = label, scrollable = true, height = 0.7f) {
+    SearchBox(query, { query = it }, "Search banks, cards, wallets")
+    if (q.isNotEmpty() && !exact) OptionRow("Use “${query.trim()}”", { pick(query.trim()) }, subtitle = "Not in the list (co-op bank, other)") { BankLogo(fallback = fallbackIcon, size = 36) }
+    for (g in groups) Column(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.spacedBy(6.dp)) {
+      Text(g.title, Modifier.padding(horizontal = 4.dp), Variant.Eyebrow)
+      // The popular ones as a grid of logos: they're found by their look.
+      if (g.title == "Popular") for (row in g.banks.chunked(3)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        for (b in row) BankTile(b, current?.id == b.id, Modifier.weight(1f)) { pick(b.name) }
+        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
       }
+      else for (b in g.banks) OptionRow(
+        b.name, { pick(b.name) }, subtitle = b.short.takeIf { it != b.name }, active = current?.id == b.id,
+        trailing = if (current?.id == b.id) ({ Icon("check", 18, theme.primary, 2.2f) }) else null,
+      ) { BankLogo(bank = b, size = 36) }
     }
+  }
+}
+
+@Composable
+private fun BankTile(b: Bank, on: Boolean, modifier: Modifier, onPress: () -> Unit) {
+  val c = theme
+  val shape = RoundedCornerShape(14.dp)
+  Column(
+    modifier.pressable(0.96f, label = b.name, selected = on, onPress = onPress).clip(shape).background(if (on) c.primarySoft else c.surface)
+      .border(1.dp, if (on) c.primary else c.line, shape).height(84.dp).padding(8.dp),
+    Arrangement.spacedBy(8.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+  ) {
+    BankLogo(bank = b, size = 36)
+    Text(b.short, variant = Variant.Caption, weight = 500, maxLines = 1)
   }
 }

@@ -1,5 +1,6 @@
 package com.pettagam.app.components
 
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,8 +23,8 @@ import com.pettagam.app.ui.glass
 import com.pettagam.app.ui.pressable
 
 /** Out past the page's 16dp gutters, so a sideways row runs off the edge and shows there's more. */
-fun Modifier.fullBleed() = layout { m, c ->
-  val g = 16.dp.roundToPx()
+fun Modifier.fullBleed(gutter: Dp = 16.dp) = layout { m, c ->
+  val g = gutter.roundToPx()
   val w = c.maxWidth + g * 2
   val p = m.measure(c.copy(minWidth = w, maxWidth = w))
   layout(c.maxWidth, p.height) { p.place(-g, 0) }

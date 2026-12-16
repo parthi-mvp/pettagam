@@ -1,5 +1,9 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.ui.GlowOrb
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +45,7 @@ import com.pettagam.app.ui.SegmentedControl
 import com.pettagam.app.ui.Text
 import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
+import com.pettagam.app.ui.glow
 import com.pettagam.app.ui.pressable
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -109,16 +114,42 @@ fun CategoryFields(value: CategoryDraft, onChange: (CategoryDraft) -> Unit, auto
     set(next)
   }
 
-  // Live preview: what it will look like in lists.
-  Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-    IconTile(icon, color = tint, size = 64)
-    Text(name.trim().ifEmpty { "Category name" }, variant = Variant.Heading, tone = if (name.trim().isNotEmpty()) Tone.Default else Tone.Subtle, maxLines = 1)
+  // Live preview, lit in its colour: changes as the name, icon and colour do.
+  Box(
+    Modifier.fillMaxWidth().glow(tint, hero = true).padding(vertical = 24.dp),
+    Alignment.Center,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+      GlowOrb(icon, tint)
+      Text(name.trim().ifEmpty { "Category name" }, variant = Variant.Heading, tone = if (name.trim().isNotEmpty()) Tone.Default else Tone.Subtle, maxLines = 1)
+      Text(if (kind == "income") "INCOME" else "EXPENSE", variant = Variant.Eyebrow, color = tint)
+    }
   }
 
   FormSection {
     Field("Name", name, { set(value.copy(name = it)) }, placeholder = if (kind == "income") "Side income" else "Pets", autoFocus = autoFocus, error = error)
     errorAction?.invoke()
     SegmentedControl(KINDS, kind, { set(value.copy(kind = it)) })
+  }
+
+  FormSection(title = "Colour") {
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(12.dp), maxItemsInEachRow = 6) {
+      for (c in CATEGORY_COLORS) {
+        val active = c == color
+        val swatch = hex(c)
+        Box(
+          Modifier.fillMaxWidth(0.15f).pressable(0.88f, label = "Colour $c", role = Role.RadioButton, selected = active) { pick(value.copy(color = c)) }.height(44.dp),
+          Alignment.Center,
+        ) {
+          // Selected: a ring in the colour around a gap, so the swatch itself stays readable.
+          Box(Modifier.size(40.dp).border(2.dp, if (active) swatch else Color.Transparent, CircleShape), Alignment.Center) {
+            Box(Modifier.size(28.dp).background(swatch, CircleShape), Alignment.Center) {
+              if (active) Icon("check", 14, Color.White, 2.6f)
+            }
+          }
+        }
+      }
+    }
   }
 
   FormSection(title = "Icon") {
@@ -142,25 +173,5 @@ fun CategoryFields(value: CategoryDraft, onChange: (CategoryDraft) -> Unit, auto
       { t -> lastEmoji(t)?.let { pick(value.copy(icon = "emoji:$it")) } },
       placeholder = "🐶 🎂 🏏", hint = "Type or paste one from your keyboard.",
     )
-  }
-
-  FormSection(title = "Colour") {
-    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(12.dp), maxItemsInEachRow = 6) {
-      for (c in CATEGORY_COLORS) {
-        val active = c == color
-        val swatch = hex(c)
-        Box(
-          Modifier.fillMaxWidth(0.15f).pressable(0.88f, label = "Colour $c", role = Role.RadioButton, selected = active) { pick(value.copy(color = c)) }.height(44.dp),
-          Alignment.Center,
-        ) {
-          // Selected: a ring in the colour around a gap, so the swatch itself stays readable.
-          Box(Modifier.size(40.dp).border(2.dp, if (active) swatch else Color.Transparent, CircleShape), Alignment.Center) {
-            Box(Modifier.size(28.dp).background(swatch, CircleShape), Alignment.Center) {
-              if (active) Icon("check", 14, Color.White, 2.6f)
-            }
-          }
-        }
-      }
-    }
   }
 }

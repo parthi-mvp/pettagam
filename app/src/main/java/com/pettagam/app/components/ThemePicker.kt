@@ -1,5 +1,14 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.ui.glow
+import com.pettagam.app.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -61,10 +70,16 @@ private fun BoxScope.Check(show: Boolean) {
 @Composable
 private fun Modifier.ring(active: Boolean, soft: Boolean): Modifier {
   val c = theme
-  return clip(TILE).let { if (active && soft) it.background(c.primarySoft) else it }.border(1.5.dp, if (active) c.primary else c.line, TILE)
+  return (if (active && soft) glow(c.primary, shape = TILE) else clip(TILE)).border(1.5.dp, if (active) c.primary else c.line, TILE)
 }
 
-/** Colour theme tiles, three to a row: each previews its own hero panel, accent stripe and button in the current mode. */
+private val ICONS = mapOf(
+  "kanchi" to R.drawable.ic_launcher_fg_kanchi, "neelam" to R.drawable.ic_launcher_fg_neelam, "chandan" to R.drawable.ic_launcher_fg_chandan,
+  "mayil" to R.drawable.ic_launcher_fg_mayil, "kajal" to R.drawable.ic_launcher_fg_kajal, "samudra" to R.drawable.ic_launcher_fg_samudra,
+  "thamarai" to R.drawable.ic_launcher_fg_thamarai, "sevvanthi" to R.drawable.ic_launcher_fg_sevvanthi,
+)
+
+/** Colour theme tiles, three to a row: each shows its own colours and the app icon that comes with it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ThemePicker() {
@@ -76,16 +91,12 @@ fun ThemePicker() {
       // RN rows stretch: every tile in a row as tall as the tallest description.
       Box(Modifier.fillMaxWidth(0.315f).tile(active, "${p.name}: ${p.description}") { ThemePreference.choosePalette(p.id) }.ring(active, false)) {
         Column(Modifier.fillMaxWidth().padding(6.dp), Arrangement.spacedBy(6.dp)) {
-          Column(
-            Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(10.dp)).background(hex(c.getValue("hero"))).padding(8.dp),
-            Arrangement.SpaceBetween,
-          ) {
-            Box(Modifier.size(24.dp, 4.dp).background(hex(c.getValue("brass")), CircleShape))
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-              Box(Modifier.size(32.dp, 10.dp).alpha(0.5f).background(hex(c.getValue("on-hero-soft")), CircleShape))
-              Box(Modifier.size(16.dp).background(hex(c.getValue("primary")), CircleShape))
-            }
-          }
+          // The theme's own header, with the app icon it brings (the launcher icon follows the theme).
+          Box(
+            Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(10.dp)).background(hex(p.dark.getValue("hero")))
+              .drawBehind { drawRect(Brush.radialGradient(listOf(hex(c.getValue("primary")).copy(alpha = 0.55f), Color.Transparent), Offset(size.width, 0f), size.width)) },
+            Alignment.Center,
+          ) { Image(painterResource(ICONS[p.id] ?: R.drawable.ic_launcher_fg), null, Modifier.requiredSize(112.dp)) }
           Column(Modifier.padding(start = 2.dp, end = 2.dp, bottom = 2.dp)) {
             Text(p.name, variant = Variant.Label, tone = Tone.Default, maxLines = 1)
             Text(p.description, variant = Variant.Caption, maxLines = 2)
@@ -157,8 +168,9 @@ fun FontPicker() {
           // Raw sizes on purpose: each tile previews its own face, whatever font and size are picked.
           Text("Aa", weight = 600, px = 26, line = 32, color = fg, family = f.family)
           Column(Modifier.weight(1f)) {
-            Text(f.name, weight = 600, px = 15, line = 20, color = fg, family = f.family, maxLines = 1)
-            Text(f.description, variant = Variant.Caption, maxLines = 1)
+            // Room for the check beside the name.
+            Text(f.name, Modifier.fillMaxWidth().padding(end = if (active) 16.dp else 0.dp), weight = 600, px = 15, line = 20, color = fg, family = f.family, fit = true)
+            Text(f.description, variant = Variant.Caption, maxLines = 2)
           }
         }
         Check(active)

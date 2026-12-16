@@ -93,6 +93,19 @@ class ExpoBackupTest {
     checkSnapshot(unlockBackupFile(sealed, password))
   }
 
+  @Test fun restoreReportsEveryRowOnceUpToTheTotal() = runBlocking {
+    val snap = unlockBackupFile(sealedOf(fileJson), password)
+    val db = com.pettagam.app.db.Db.open(":memory:")
+    com.pettagam.app.db.migrate(db)
+    val seen = mutableListOf<Pair<Int, Int>>()
+    mergeIn(db, snap) { done, total -> seen += done to total }
+    val total = com.pettagam.app.db.SYNCED_TABLES.sumOf { snap.tables[it]?.size ?: 0 }
+    assertTrue(total > 0)
+    assertEquals((1..total).map { it to total }, seen)
+    // Restoring twice changes nothing.
+    assertEquals(0, mergeIn(db, snap))
+  }
+
   @Test fun wrongPasswordIsRefused() {
     assertThrows(WrongPasswordError::class.java) { runBlocking { open(sealedOf(fileJson), "test-password-124") } }
   }

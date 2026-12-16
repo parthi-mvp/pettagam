@@ -106,9 +106,12 @@ private class ScreenDef(val title: String, val modal: Boolean = false, val conte
 private val SCREENS: Map<String, ScreenDef> = mapOf(
   "/transaction-form" to ScreenDef("Transaction", true) { TransactionFormScreen(it) },
   "/account-form" to ScreenDef("Account", true) { AccountFormScreen(it) },
+  "/account-type" to ScreenDef("Account", true) { AccountTypeScreen(it) },
   "/investment-form" to ScreenDef("Investment", true) { InvestmentFormScreen(it) },
+  "/investment-type" to ScreenDef("Investment", true) { InvestmentTypeScreen(it) },
   "/investment" to ScreenDef("Investment") { InvestmentDetailScreen(it) },
   "/sms-import" to ScreenDef("Import from SMS") { SmsImportScreen(it) },
+  "/settings/gmail" to ScreenDef("Gmail") { GmailScreen(it) },
   "/ask" to ScreenDef("Ask your money") { AskScreen(it) },
   "/ai-tidy" to ScreenDef("Tidy up with AI") { AiTidyScreen(it) },
   "/more" to ScreenDef("More") { MoreScreen(it) },

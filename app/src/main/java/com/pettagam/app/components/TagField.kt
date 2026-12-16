@@ -1,5 +1,6 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.ui.keepInView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -76,14 +77,13 @@ data class TagContext(val categoryId: String? = null, val merchant: String? = nu
  * one-tap suggestions. "Suggested" ones fit this entry (your history for this merchant, category and
  * the last few days, then the message wording); the rest are your recent tags. Typing filters them.
  * `aiHints`: tags the AI picked for this entry, shown first in the Suggested row. `aiSuggest` adds an
- * "Ask AI" chip: called with every tag name the AI may choose from, returns its picks. `onFocusChange`:
- * the tag box gained or lost focus (the form hides its sticky Save bar so suggestions aren't covered).
+ * "Ask AI" chip: called with every tag name the AI may choose from, returns its picks.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TagField(
   value: List<String>, onChange: (List<String>) -> Unit, context: TagContext? = null, aiHints: List<String> = emptyList(),
-  aiSuggest: (suspend (List<String>) -> List<String>)? = null, onFocusChange: ((Boolean) -> Unit)? = null,
+  aiSuggest: (suspend (List<String>) -> List<String>)? = null,
 ) {
   val subtle = theme.fgSubtle
   val used = useLiveQuery(listOf("transactions")) { tagTotals(it) }.data
@@ -161,7 +161,7 @@ fun TagField(
     if (value.isNotEmpty()) FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
       for (t in value) TagChip(t, picked = true) { toggle(t) }
     }
-    Row(Modifier.fillMaxWidth().fieldSurface(12).height(40.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().keepInView().fieldSurface(12).height(40.dp).padding(horizontal = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
       Icon("tag", 16, subtle)
       TextInput(
         draft, { draft = it }, Modifier.weight(1f).semantics { contentDescription = "Add a tag" }, "Add a tag, e.g. Goa trip",
@@ -169,7 +169,6 @@ fun TagField(
         onFocus = { f ->
           if (f != focused) {
             focused = f
-            onFocusChange?.invoke(f)
             // A tag typed but not confirmed is kept when the field loses focus (e.g. tapping Save).
             if (!f) addDraft()
           }

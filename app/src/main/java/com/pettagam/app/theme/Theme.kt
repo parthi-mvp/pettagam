@@ -14,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import com.pettagam.app.App
 import com.pettagam.app.R
 import com.pettagam.app.lib.Kv
 
@@ -59,13 +60,14 @@ object ThemePreference {
   var textScale by mutableStateOf("default"); private set
 
   fun choosePreference(v: String) { preference = v; Kv.setItem("appearance.theme", v) }
-  fun choosePalette(v: String) { palette = v; Kv.setItem("appearance.palette", v) }
+  fun choosePalette(v: String) { palette = v; Kv.setItem("appearance.palette", v); AppIcon.apply(App.ctx, v) }
   fun chooseFont(v: String) { font = v; Kv.setItem("appearance.font", v) }
   fun chooseTextScale(v: String) { textScale = v; Kv.setItem("appearance.textScale", v) }
 
   fun restore() {
     preference = Kv.getItem("appearance.theme")?.takeIf { it in listOf("system", "light", "dark") } ?: "system"
     palette = paletteById(Kv.getItem("appearance.palette") ?: "vault").id
+    AppIcon.apply(App.ctx, palette) // a restored backup can bring a palette the icon has not caught up with
     font = fontById(Kv.getItem("appearance.font") ?: "golos").id
     textScale = scaleById(Kv.getItem("appearance.textScale") ?: "default").id
   }

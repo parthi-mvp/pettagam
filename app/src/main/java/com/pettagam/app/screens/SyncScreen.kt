@@ -1,5 +1,9 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.theme.hex
+import com.pettagam.app.ui.IconTile
+import com.pettagam.app.ui.GlowHero
+import com.pettagam.app.components.Fact
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -115,51 +119,28 @@ fun SyncScreen(p: Params) {
   val working = sync.state == "syncing" || busy
 
   Screen {
-    // Where the data is, in one line, before anything else.
-    Row(
-      Modifier.fillMaxWidth().background(c.fill, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
-      Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    val trouble = sync.state == "error" || sync.state == "offline" || sync.state == "locked"
+    if (on) GlowHero(
+      if (trouble) "ms:cloud_off" else if (working) "ms:cloud_sync" else "ms:cloud_done", if (trouble) c.warning else c.success,
+      when (sync.state) {
+        "syncing" -> "Backing up…"
+        "offline" -> "Offline"
+        "error" -> "Backup problem"
+        "locked" -> "Locked · enter your sync password below"
+        else -> "Backed up ${ago(sync.lastSyncAt)}"
+      },
+      listOfNotNull(sync.account, if (sync.pending > 0) "${sync.pending} change(s) not backed up yet" else null).joinToString("\n"),
     ) {
-      Icon("ms:smartphone", 22, c.fgMuted)
-      Text("Your data is stored on this phone. There’s no Pettagam account and no server.", Modifier.weight(1f), Variant.Small)
-    }
-
-    if (on) {
-      FormSection("Google Drive backup", card = true) {
-        val trouble = sync.state == "error" || sync.state == "offline" || sync.state == "locked"
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-          Icon(if (trouble) "ms:cloud_off" else "ms:cloud_done", 20, if (trouble) c.warningFg else c.successFg)
-          Column(Modifier.weight(1f)) {
-            Text(
-              when (sync.state) {
-                "syncing" -> "Backing up…"
-                "offline" -> "Offline"
-                "error" -> "Backup problem"
-                "locked" -> "Locked · enter your sync password below"
-                else -> "Backed up ${ago(sync.lastSyncAt)}"
-              },
-              tone = Tone.Default, weight = 500,
-            )
-            Text(sync.account ?: "", variant = Variant.Caption, maxLines = 1)
-          }
-        }
-        sync.error?.let { Text(it, variant = Variant.Small, tone = Tone.Danger) }
-        if (BuildConfig.DEBUG && sync.detail != null) SelectionContainer { Text(sync.detail, variant = Variant.Caption) }
-        if (sync.pending > 0) Text("${sync.pending} change(s) not backed up yet", variant = Variant.Small)
-        Button(if (working) "Backing up…" else "Back up now", ::backUp, fullWidth = true, enabled = !working)
-        Text(
-          "Backs up a short while after each change, and when you open or leave the app. On another phone, connect the same Google account to bring everything over; both phones then stay in step.",
-          variant = Variant.Caption,
-        )
-      }
-    } else {
-      FormSection("Back up to Google Drive", card = true) {
-        Text(
-          "Keep a copy in your own Google Drive, to restore on a new phone or use Pettagam on two. Already backed up from another phone? Connect the same account and it’s restored here.",
-          variant = Variant.Small,
-        )
-        Button(if (busy) "Connecting…" else "Connect Google Drive", ::connect, fullWidth = true, enabled = !busy)
-      }
+      sync.error?.let { Text(it, variant = Variant.Small, tone = Tone.Danger) }
+      if (BuildConfig.DEBUG && sync.detail != null) SelectionContainer { Text(sync.detail, variant = Variant.Caption) }
+      Button(if (working) "Backing up…" else "Back up now", ::backUp, fullWidth = true, enabled = !working)
+      Text(
+        "Backs up a short while after each change, and when you open or leave the app. On another phone, connect the same Google account to bring everything over; both phones then stay in step.",
+        variant = Variant.Caption,
+      )
+    } else GlowHero("ms:cloud_upload", c.primary, "Back up to Google Drive", "Keep a copy in your own Drive, to restore on a new phone or use Pettagam on two.") {
+      Button(if (busy) "Connecting…" else "Connect Google Drive", ::connect, fullWidth = true, enabled = !busy)
+      Text("Already backed up from another phone? Connect the same account and it’s restored here.", variant = Variant.Caption)
     }
 
     if (on) DriveEncryptionSection(sync)
@@ -168,11 +149,10 @@ fun SyncScreen(p: Params) {
 
     BackupFileSection()
 
-    FormSection("What Pettagam can see in your Drive", card = true) {
-      Text(
-        "Only its own hidden backup folder. It can’t see, open or change any of your other files, and the backup isn’t visible in your Drive’s file list. You can remove it from Google Account → Data & privacy → Third-party apps.",
-        variant = Variant.Small,
-      )
+    FormSection("Your privacy", card = true) {
+      Fact("ms:smartphone", "#1D6FE0", "Your data is stored on this phone. There’s no Pettagam account and no server.")
+      Fact("ms:folder", "#12A150", "In your Drive, Pettagam sees only its own hidden backup folder. It can’t see, open or change any of your other files, and the backup isn’t visible in your Drive’s file list.")
+      Fact("ms:settings", "#7A5AF8", "You can remove it from Google Account → Data & privacy → Third-party apps.")
     }
 
     if (on) Button("Stop backing up", ::disconnect, variant = ButtonVariant.Secondary, fullWidth = true)
@@ -234,7 +214,7 @@ private fun Devices(lastSyncAt: Long?) {
       Column {
         if (i > 0) Divider()
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-          Icon("ms:smartphone", 20, c.fgMuted)
+          IconTile("ms:smartphone", color = if (me) c.success else hex("#1D6FE0"), size = 36)
           Column(Modifier.weight(1f)) {
             Text("${d.name ?: "Phone"}${if (me) " · this phone" else ""}", tone = Tone.Default, weight = 500, maxLines = 1)
             Text("Last backup ${ago(runCatching { Instant.parse(d.lastSeen).toEpochMilli() }.getOrNull())}", variant = Variant.Caption)

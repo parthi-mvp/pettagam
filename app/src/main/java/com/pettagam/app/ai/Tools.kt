@@ -1,6 +1,7 @@
 package com.pettagam.app.ai
 
 import com.pettagam.app.budget.budgetOverview
+import com.pettagam.app.db.ACCOUNT_TYPE_LABELS
 import com.pettagam.app.db.Db
 import com.pettagam.app.db.INVESTMENT_TYPE_LABELS
 import com.pettagam.app.db.accountBalances
@@ -15,6 +16,7 @@ import com.pettagam.app.db.listInvestments
 import com.pettagam.app.db.long
 import com.pettagam.app.db.returnOf
 import com.pettagam.app.db.str
+import com.pettagam.app.lib.PAYOUTS
 import com.pettagam.app.lib.calendarOf
 import com.pettagam.app.lib.dateSpan
 import com.pettagam.app.lib.goalProgress
@@ -51,7 +53,7 @@ private val DIGITS = Regex("\\d{4,}")
 /** Names and notes as the AI sees them: account, card and phone digits masked. */
 internal fun mask(s: String?) = s?.replace(DIGITS, "••")
 
-val PREPARES = setOf("prepare_transaction", "prepare_investment_entry")
+val PREPARES = setOf("prepare_transaction", "prepare_investment_entry", "prepare_new_investment", "prepare_account", "prepare_budget", "prepare_goal")
 
 /** A mistake in the AI's call; the message goes back to it so it can try again. */
 class ToolError(message: String) : Exception(message)
@@ -84,15 +86,35 @@ fun toolSpecs(transactions: Boolean): JSONArray = JSONArray().apply {
   put(tool("investments", "Every investment: put in, value, gain, yearly return, maturity.", JSONObject()))
   put(tool("goals", "Savings goals and what each needs per month.", JSONObject()))
   val later = string("YYYY-MM-DD, default today")
+  val asked = JSONObject().put("type", "boolean").put("description", "true once you have asked the user for the recommended details, or they said to skip")
   val corrects = JSONObject().put("type", "boolean").put("description", "true when this corrects the entry you prepared just before, so that one is dropped")
   put(tool("prepare_transaction", "Prepare an expense, income or transfer between the user's accounts, for them to check and save. Paying a credit card bill is a transfer to the card.",
     JSONObject().put("type", enumOf("expense", "income", "transfer")).put("amount", number("Rupees")).put("account", string("Exact account name: paid from, or received in for income"))
       .put("to_account", string("Transfers: exact account name it goes to")).put("category", string("Exact category name that fits; leave out for transfers")).put("merchant", string("Who was paid, or who paid"))
-      .put("note", string("Anything else worth keeping")).put("date", later).put("corrects_previous", corrects), "type", "amount", "account"))
+      .put("note", string("Anything else worth keeping")).put("date", later).put("asked", asked).put("corrects_previous", corrects), "type", "amount", "account"))
   put(tool("prepare_investment_entry", "Prepare money put into or taken out of an investment the user already has, for them to check and save. With an account it also moves that account's balance.",
     JSONObject().put("investment", string("Exact investment name")).put("kind", string("buy, contribution (SIP or installment), sell, payout (maturity), dividend or interest")).put("amount", number("Rupees"))
-      .put("units", number("Units, shares or grams, when said")).put("account", string("Exact account name it was paid from or received in")).put("date", later).put("note", string("Anything else worth keeping")).put("corrects_previous", corrects),
+      .put("units", number("Units, shares or grams, when said")).put("account", string("Exact account name it was paid from or received in")).put("date", later).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
     "investment", "kind", "amount"))
+  put(tool("prepare_new_investment", "Prepare a NEW investment the user doesn't have in the app yet (an FD, RD, fund, stock, gold, PPF…), for them to check and save. Pass only what the user said; leave the rest out.",
+    JSONObject().put("type", enumOf(*CREATABLE.toTypedArray())).put("amount", number("Rupees put in so far: the deposit, or the first installment")).put("institution", string("Bank, fund house, broker or insurer"))
+      .put("name", string("Only if the user gave it a name, or for a fund or stock its name")).put("interest_rate", number("% a year, like 7.1")).put("start_date", string("YYYY-MM-DD, default today"))
+      .put("tenure_months", number("How long it runs, in months: 1 year = 12")).put("tenure_days", number("Extra days, like 444 days")).put("maturity_date", string("YYYY-MM-DD, only if the user gave the date itself"))
+      .put("interest_paid", enumOf(*PAYOUTS.map { it.value }.toTypedArray())).put("units", number("Units, shares or grams bought")).put("regular_amount", number("SIP, RD installment or premium, if it repeats"))
+      .put("regular_every_months", number("1, 3, 6 or 12")).put("next_date", string("Next regular payment, YYYY-MM-DD")).put("purity", enumOf("24K", "22K", "18K")).put("tax_saver", JSONObject().put("type", "boolean").put("description", "5-year tax-saver FD, or ELSS fund"))
+      .put("account", string("Exact account name it was paid from, when said")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
+    "type", "amount"))
+  put(tool("prepare_account", "Prepare a new account: bank, card, wallet, cash, loan, or money lent to / borrowed from a person.",
+    JSONObject().put("type", enumOf(*ACCOUNT_TYPE_LABELS.keys.toTypedArray())).put("institution", string("Bank or company, or the person for lent / borrowed")).put("name", string("Only if the user gave it its own name"))
+      .put("balance", number("Balance now; for cards and loans the amount owed now")).put("last4", string("Last 4 digits of the account or card")).put("debit_card_last4", string("Bank accounts: the debit card's last 4"))
+      .put("credit_limit", number("Cards")).put("statement_day", number("Cards: day of the month")).put("due_day", number("Cards: payment due day. Loans: EMI day")).put("interest_rate", number("Loans: % a year")).put("emi", number("Loans: monthly EMI"))
+      .put("network", enumOf("visa", "mastercard", "rupay", "amex", "diners", "discover", "maestro", "unionpay")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
+    "type"))
+  put(tool("prepare_budget", "Prepare a monthly spending limit for a category or for all spending. If that budget exists, this changes it.",
+    JSONObject().put("amount", number("Rupees a month")).put("category", string("Exact expense category name")).put("overall", JSONObject().put("type", "boolean").put("description", "true for all spending together")).put("corrects_previous", corrects), "amount"))
+  put(tool("prepare_goal", "Prepare a new savings goal.",
+    JSONObject().put("name", string("What it is for")).put("amount", number("Rupees to reach")).put("target_date", string("YYYY-MM-DD; for just a month, its last day")).put("saved_so_far", number("Rupees already saved"))
+      .put("saved_in_account", string("Exact account name, if its balance is what counts")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects), "name", "amount"))
   val figure = JSONObject().put("type", "object").put("required", JSONArray(listOf("label"))).put(
     "properties",
     JSONObject().put("label", string("Short label")).put("ref", string("Where the number is in an earlier result, like r1.total or r2.rows.0.total")).put("value", number("Only for a number you worked out yourself; shown as an estimate"))
@@ -131,11 +153,19 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
 
   private suspend fun prepare(name: String, a: JSONObject): String {
     if (drafts.size >= 5) throw ToolError("At most 5 entries at a time: let the user save these first")
-    val d = if (name == "prepare_transaction") draftTransaction(db, a, now) else draftInvestmentEntry(db, a, now)
+    val d = when (name) {
+      "prepare_transaction" -> draftTransaction(db, a, now)
+      "prepare_new_investment" -> draftNewInvestment(db, a, now)
+      "prepare_account" -> draftAccount(db, a, now)
+      "prepare_budget" -> draftBudget(db, a, now)
+      "prepare_goal" -> draftGoal(db, a, now)
+      else -> draftInvestmentEntry(db, a, now)
+    }
     if (a.optBoolean("corrects_previous")) { if (drafts.isEmpty()) correctsEarlier = true else drafts = drafts.dropLast(1) }
     drafts = drafts + d
     return obj(
-      "prepared" to true, "date" to ymd(d.date), "similar_entry_exists" to d.duplicate.takeIf { it },
+      "prepared" to true, "name" to mask(d.title), "date" to ymd(d.date).takeIf { !d.isRecord }, "similar_entry_exists" to d.duplicate.takeIf { it }, "matures" to d.create?.maturity?.let(::ymd), "estimated_at_maturity" to d.atMaturity()?.let(::rupees),
+      "not_set" to d.missing.takeIf { it.isNotEmpty() }?.joinToString(", "), "changes_existing_budget_of" to d.fields["was"],
       "note" to "The user sees it as a card with a Save button. It is NOT saved yet: ask them to check it and tap Save. Don't repeat every detail.",
     ).toString()
   }
@@ -465,7 +495,7 @@ fun stepLabel(name: String, a: JSONObject): String {
     "bills_and_subscriptions" -> "Checking bills…"
     "investments" -> "Checking investments…"
     "goals" -> "Checking goals…"
-    "prepare_transaction", "prepare_investment_entry" -> "Preparing the entry…"
+    in PREPARES -> "Preparing it for you…"
     "make_report" -> "Making your report…"
     else -> "Thinking…"
   }

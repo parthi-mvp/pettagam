@@ -25,7 +25,7 @@
     android:allowBackup="false"
     android:dataExtractionRules="@xml/data_extraction_rules"
     android:icon="@mipmap/ic_launcher"
-    android:label="Pettagam"
+    android:label="${appName}"
     android:supportsRtl="true"
     android:theme="@style/Theme.Pettagam.Splash">
     <activity
@@ -35,11 +35,107 @@
       android:screenOrientation="portrait"
       android:windowSoftInputMode="adjustResize"
       android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode">
+    </activity>
+    <!-- The launcher entry, one per palette: the icon follows Appearance (theme/AppIcon.kt). Exactly one is enabled. -->
+    <activity-alias
+      android:name=".icon.vault"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher"
+      android:enabled="true"
+      android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
-    </activity>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.kanchi"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_kanchi"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.neelam"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_neelam"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.chandan"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_chandan"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.mayil"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_mayil"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.kajal"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_kajal"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.samudra"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_samudra"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.thamarai"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_thamarai"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
+    <activity-alias
+      android:name=".icon.sevvanthi"
+      android:targetActivity=".MainActivity"
+      android:icon="@mipmap/ic_launcher_sevvanthi"
+      android:enabled="false"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity-alias>
 
     <receiver android:name=".sms.SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
       <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED" /></intent-filter>
@@ -49,7 +145,7 @@
       android:name=".sms.QuickAddActivity"
       android:exported="false"
       android:theme="@style/Theme.Pettagam.QuickAdd"
-      android:taskAffinity="com.pettagam.app.quickadd"
+      android:taskAffinity="${applicationId}.quickadd"
       android:launchMode="singleTask"
       android:excludeFromRecents="true"
       android:screenOrientation="portrait"

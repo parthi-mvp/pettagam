@@ -233,6 +233,25 @@ fun AskScreen(p: Params) {
 
   fun editEntry(d: EntryDraft) {
     mark(d, "edited")
+    val plain = { n: Double? -> n?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() } }
+    val f = d.fields
+    when (d.type) {
+      "account" -> return router.push(
+        "/account-form", "type" to f["type"], "name" to d.title, "institution" to f["institution"], "last4" to f["last4"], "cardLast4" to f["card_last4"], "opening" to plain(d.amount), "limit" to f["limit"],
+        "billingDay" to f["statement_day"], "dueDay" to f["due_day"], "rate" to f["rate"], "emi" to f["emi"], "network" to f["network"], "notes" to d.note,
+      )
+      "budget" -> return router.push("/budget-form", "id" to f["budget_id"], "amount" to plain(d.amount), "categoryId" to d.categoryId, "overall" to if (d.categoryId == null) "1" else null)
+      "goal" -> return router.push(
+        "/goal-form", "name" to d.title, "target" to plain(d.amount), "date" to toInputDate(f["by"]?.toLongOrNull()), "saved" to f["saved"], "accountId" to d.accountId, "notes" to d.note,
+      )
+    }
+    d.create?.let { c ->
+      return router.push(
+        "/investment-form", "type" to c.type, "name" to d.investmentName, "institution" to c.institution, "invested" to plain(d.amount), "quantity" to plain(d.units), "rate" to plain(c.rate),
+        "start" to toInputDate(d.date), "maturity" to toInputDate(c.maturity), "payout" to c.payout, "planAmount" to plain(c.regular), "planEvery" to c.every.toString(), "planNext" to toInputDate(c.next),
+        "purity" to c.purity, "taxSaver" to if (c.taxSaver) "1" else null, "accountId" to d.accountId, "notes" to d.note,
+      )
+    }
     router.push(
       "/transaction-form", "type" to d.type, "amount" to BigDecimal.valueOf(d.amount).stripTrailingZeros().toPlainString(), "accountId" to d.accountId, "toAccountId" to d.toId, "categoryId" to d.categoryId,
       "date" to toInputDate(d.date), "merchant" to d.merchant, "note" to d.note,
@@ -311,7 +330,13 @@ fun AskScreen(p: Params) {
               t.cards.forEachIndexed { i, card -> Entering(delayMs = 120 + i * 120) { AnswerCardView(card) } }
             }
             t.drafts.forEachIndexed { i, d ->
-              Entering(delayMs = 120 + i * 120) { DraftCard(d, { saveEntry(d) }, { undoEntry(d) }, if (d.investmentId == null) ({ editEntry(d) }) else null) }
+              Entering(delayMs = 120 + i * 120) { DraftCard(d, { saveEntry(d) }, { undoEntry(d) }, if (d.investmentId == null) ({ editEntry(d) }) else null, when (d.type) {
+                "create" -> ({ router.push("/investment/${d.id}") })
+                "account" -> ({ router.push("/accounts") })
+                "budget" -> ({ router.push("/budgets") })
+                "goal" -> ({ router.push("/goals") })
+                else -> null
+              }) }
             }
             t.report?.let { r -> Entering { ReportCard(r) { openReport(r) } } }
             if (t === turns.last() && t.next.isNotEmpty() && !busy) Entering(Modifier.padding(top = 4.dp), delayMs = 300) { IdeaChips(t.next.map { Suggestion(it, "arrowRight") }, 1) { send(it) } }

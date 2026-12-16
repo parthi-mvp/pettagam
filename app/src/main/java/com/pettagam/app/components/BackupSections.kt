@@ -1,5 +1,21 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.sync.shareUri
+import com.pettagam.app.sync.SavedBackup
+import com.pettagam.app.ui.rememberSheetRef
+import com.pettagam.app.ui.glow
+import com.pettagam.app.ui.Size
+import com.pettagam.app.ui.Sheet
+import com.pettagam.app.ui.GlowOrb
+import com.pettagam.app.ui.ButtonSize
+import com.pettagam.app.theme.theme
+import com.pettagam.app.sync.SaveStep
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,7 +58,6 @@ import com.pettagam.app.ui.Field
 import com.pettagam.app.ui.FormSection
 import com.pettagam.app.ui.SwitchRow
 import com.pettagam.app.ui.Text
-import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
 import com.pettagam.app.ui.dialog
 import com.pettagam.app.ui.toast
@@ -82,107 +97,186 @@ private fun plain(e: Throwable): String? = when (e) {
   else -> describeSyncError(e.message ?: e.toString()).message
 }
 
+/** Where the save or restore sheet is: typing (Password, Unlock, Preview), working (Saving, Unlocking, Restoring) or done. */
+private enum class Stage { Password, Saving, Saved, Unlock, Unlocking, Preview, Restoring, Restored }
+
 /**
- * Backup to a file (no Google needed): encrypted with a password, handed to the share sheet.
+ * Backup to a file (no Google needed): encrypted with a password, saved to Downloads.
  * Restore: pick the file, unlock it, see what's in it, then merge it in (never overwrites newer edits).
+ * Both run in a sheet that shows each step as it happens. Closing it doesn't stop the work; a toast says how it went.
  */
 @Composable
 fun BackupFileSection() {
-  // "idle" | "save" | "unlock" | "preview"
-  var mode by remember { mutableStateOf("idle") }
+  val sheet = rememberSheetRef()
+  var stage by remember { mutableStateOf(Stage.Password) }
   var busy by remember { mutableStateOf(false) }
   var lastSaved by remember { mutableStateOf<Long?>(null) }
   var picked by remember { mutableStateOf<Sealed?>(null) }
   var snapshot by remember { mutableStateOf<Snapshot?>(null) }
   var password by remember { mutableStateOf("") }
+  var wrong by remember { mutableStateOf<String?>(null) }
+  var step by remember { mutableStateOf(SaveStep.Collect) }
+  var rows by remember { mutableStateOf(0 to 0) }
+  var restored by remember { mutableIntStateOf(0) }
+  var saved by remember { mutableStateOf<SavedBackup?>(null) }
   val newPw = rememberNewPassword()
 
-  LaunchedEffect(mode) { lastSaved = getSetting(App.db, "file_backup_at")?.toLongOrNull() }
+  LaunchedEffect(stage) { lastSaved = getSetting(App.db, "file_backup_at")?.toLongOrNull() }
 
-  fun done() {
-    mode = "idle"
+  fun clear() {
     picked = null
     snapshot = null
     password = ""
+    wrong = null
     newPw.reset()
   }
-  fun work(fn: suspend () -> Unit) {
+  /** Runs `fn`; a failure returns the sheet to `back`, where it can be tried again. */
+  fun work(back: Stage, fn: suspend () -> Unit) {
     busy = true
     App.scope.launch {
       try {
         fn()
+        if (!sheet.visible) clear()
       } catch (e: Exception) {
         haptic.error()
-        toast.error("Something went wrong", plain(e))
+        stage = back
+        if (e is WrongPasswordError && sheet.visible) wrong = "Wrong password" else toast.error("Something went wrong", plain(e))
+        if (!sheet.visible) clear()
       } finally {
         busy = false
       }
     }
   }
 
-  fun save() = work {
-    saveBackupFile(App.db, newPw.value!!)
-    haptic.success()
-    done()
-  }
-  fun pick() = work {
-    val file = pickBackupFile() ?: return@work
-    picked = file
-    mode = "unlock"
-  }
-  fun unlock() = work {
-    snapshot = unlockBackupFile(picked!!, password)
-    mode = "preview"
-  }
-  fun restore() = work {
-    val n = restoreBackup(App.db, snapshot!!)
-    haptic.success()
-    toast.success(
-      if (n > 0) "Backup restored" else "Already up to date",
-      if (n > 0) "${enIN(n.toDouble())} record(s) added or updated" else "Everything in the file is already here",
-    )
-    done()
-  }
-
-  val counts = snapshot?.let { snapshotCounts(it) }
-
-  FormSection("Backup file", card = true) {
-    when (mode) {
-      "idle" -> {
-        Text("A password-protected copy you keep yourself: save it to Files, send it to yourself, or move it to a new phone. No Google account needed.", variant = Variant.Small)
-        lastSaved?.let { Text("Last saved ${dayMonth(it)}", variant = Variant.Caption) }
-        Button("Save a backup file", { mode = "save" }, fullWidth = true)
-        Button(if (busy) "Opening…" else "Restore from a file", ::pick, variant = ButtonVariant.Secondary, fullWidth = true, enabled = !busy)
-      }
-      "save" -> {
-        Text("Choose a password for this file. $FORGET_WARNING", variant = Variant.Small)
-        newPw.Fields()
-        Button(if (busy) "Encrypting…" else "Encrypt and share", ::save, fullWidth = true, enabled = !busy && newPw.value != null)
-        Button("Cancel", ::done, variant = ButtonVariant.Secondary, fullWidth = true, enabled = !busy)
-      }
-      "unlock" -> {
-        Text("Enter the password this backup was saved with.", variant = Variant.Small)
-        Field(
-          "Backup password", password, { password = it }, keyboard = KeyboardType.Password, capitalization = KeyboardCapitalization.None,
-          autoCorrect = false, visual = PasswordVisualTransformation(), autoFocus = true,
-        )
-        Button(if (busy) "Unlocking…" else "Unlock", ::unlock, fullWidth = true, enabled = !busy && password.isNotEmpty())
-        Button("Cancel", ::done, variant = ButtonVariant.Secondary, fullWidth = true, enabled = !busy)
-      }
-      else -> {
-        Text("Saved ${dayMonth(snapshot?.exportedAt ?: 0L)}", tone = Tone.Default, weight = 500)
-        counts?.let {
-          Text(
-            "${enIN(it.transactions.toDouble())} entries · ${it.accounts} accounts · ${it.investments} investments · ${it.budgets} budgets",
-            variant = Variant.Small, tabular = true,
-          )
-        }
-        Text("It’s merged with what’s on this phone: anything newer here stays, and restoring twice changes nothing.", variant = Variant.Caption)
-        Button(if (busy) "Restoring…" else "Restore", ::restore, fullWidth = true, enabled = !busy)
-        Button("Cancel", ::done, variant = ButtonVariant.Secondary, fullWidth = true, enabled = !busy)
+  fun save() {
+    val pw = newPw.value ?: return
+    stage = Stage.Saving
+    work(Stage.Password) {
+      val file = saveBackupFile(App.db, pw) { step = it }
+      saved = file
+      stage = if (file != null) Stage.Saved else Stage.Password
+      if (file != null) {
+        haptic.success()
+        if (!sheet.visible) toast.success("Backup saved in Downloads", file.name)
       }
     }
   }
+  fun pick() = work(Stage.Unlock) {
+    val file = pickBackupFile() ?: return@work
+    clear()
+    picked = file
+    stage = Stage.Unlock
+    sheet.present()
+  }
+  fun unlock() {
+    val file = picked ?: return
+    wrong = null
+    stage = Stage.Unlocking
+    work(Stage.Unlock) {
+      snapshot = unlockBackupFile(file, password)
+      stage = Stage.Preview
+    }
+  }
+  fun restore() {
+    val snap = snapshot ?: return
+    rows = 0 to 0
+    stage = Stage.Restoring
+    work(Stage.Preview) {
+      // Every 20th row is smooth enough; a redraw for each of thousands would slow the restore itself.
+      restored = restoreBackup(App.db, snap) { done, total -> if (done % 20 == 0 || done == total) rows = done to total }
+      haptic.success()
+      stage = Stage.Restored
+      if (!sheet.visible) toast.success(if (restored > 0) "Backup restored" else "Already up to date")
+    }
+  }
+
+  FormSection("Backup file", card = true) {
+    Text("A password-protected copy you keep yourself, saved in Downloads. Use it to move to a new phone. No Google account needed.", variant = Variant.Small)
+    lastSaved?.let { Text("Last saved ${dayMonth(it)}", variant = Variant.Caption) }
+    val working = stage == Stage.Saving || stage == Stage.Unlocking || stage == Stage.Restoring
+    if (busy && working) Button("Show progress", { sheet.present() }, variant = ButtonVariant.Tinted, fullWidth = true)
+    else {
+      Button("Save a backup file", { clear(); stage = Stage.Password; sheet.present() }, fullWidth = true, icon = "ms:lock", enabled = !busy)
+      Button("Restore from a file", ::pick, variant = ButtonVariant.Secondary, fullWidth = true, icon = "ms:restore", loading = busy, enabled = !busy)
+    }
+  }
+
+  val title = when (stage) {
+    Stage.Password, Stage.Saving, Stage.Saved -> "Save a backup"
+    else -> "Restore a backup"
+  }
+  Sheet(sheet, title = title, scrollable = true, full = true, onDismiss = { if (!busy) clear() }) {
+    when (stage) {
+      Stage.Password -> {
+        Text("Choose a password for this file. $FORGET_WARNING", variant = Variant.Small)
+        newPw.Fields()
+        Button("Encrypt and save", ::save, size = ButtonSize.Lg, fullWidth = true, enabled = newPw.value != null)
+      }
+      Stage.Saving -> WorkProgress(
+        "ms:lock", "Saving your backup", "Keep the app open; this takes a few seconds.", step.ordinal / SaveStep.entries.size.toFloat(),
+        listOf("Collecting your data", "Locking it with your password", "Saving it in Downloads"), step.ordinal, "ms:receipt_long",
+      )
+      Stage.Saved -> Finished(
+        "Backup saved", "${saved?.name}\nIt’s in this phone’s Downloads. Keep a copy somewhere else too, in case you lose the phone.",
+        extra = {
+          Button(
+            "Share a copy", { saved?.let { f -> App.scope.launch { runCatching { shareUri(f.uri, f.name, "application/json", "Share your Pettagam backup") } } } },
+            size = ButtonSize.Lg, variant = ButtonVariant.Secondary, fullWidth = true, icon = "ms:ios_share",
+          )
+        },
+      ) { sheet.dismiss() }
+      Stage.Unlock -> {
+        Text("Enter the password this backup was saved with.", variant = Variant.Small)
+        Field(
+          "Backup password", password, { password = it; wrong = null }, error = wrong, keyboard = KeyboardType.Password, capitalization = KeyboardCapitalization.None,
+          autoCorrect = false, visual = PasswordVisualTransformation(), autoFocus = true,
+        )
+        Button("Unlock", ::unlock, size = ButtonSize.Lg, fullWidth = true, enabled = password.isNotEmpty())
+      }
+      Stage.Unlocking -> WorkProgress("ms:lock_open", "Opening the backup", "Checking the password takes a moment, on purpose: it’s what makes guessing slow.", null, RESTORE_STEPS, 0, "ms:receipt_long")
+      Stage.Preview -> {
+        val snap = snapshot
+        if (snap != null) {
+          val n = remember(snap) { snapshotCounts(snap) }
+          Text("Saved ${dayMonth(snap.exportedAt)}", weight = 600, size = Size.Lg)
+          Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+            for ((label, count) in listOf("Entries" to n.transactions, "Accounts" to n.accounts, "Investments" to n.investments, "Budgets" to n.budgets)) {
+              Column(Modifier.weight(1f).glow(theme.primary).padding(horizontal = 6.dp, vertical = 12.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+                Text(enIN(count.toDouble()), Modifier.fillMaxWidth(), weight = 600, px = 18, line = 24, align = TextAlign.Center, tabular = true, fit = true)
+                Text(label, Modifier.fillMaxWidth(), Variant.Caption, align = TextAlign.Center, fit = true)
+              }
+            }
+          }
+        }
+        Text("It’s merged with what’s on this phone: anything newer here stays, and restoring twice changes nothing.", variant = Variant.Small)
+        Button("Restore", ::restore, size = ButtonSize.Lg, fullWidth = true, icon = "ms:restore")
+      }
+      Stage.Restoring -> {
+        val (done, total) = rows
+        WorkProgress(
+          "ms:restore", "Restoring", if (total > 0) "${enIN(done.toDouble())} of ${enIN(total.toDouble())} records" else "Getting ready…",
+          if (total > 0) done / total.toFloat() else null, RESTORE_STEPS, 1, "ms:receipt_long",
+        )
+      }
+      Stage.Restored -> Finished(
+        if (restored > 0) "Backup restored" else "Already up to date",
+        if (restored > 0) "${enIN(restored.toDouble())} record(s) added or updated" else "Everything in the file is already here",
+      ) { sheet.dismiss() }
+    }
+  }
+}
+
+private val RESTORE_STEPS = listOf("Opening the file", "Merging your records")
+
+@Composable
+private fun Finished(title: String, detail: String, extra: (@Composable () -> Unit)? = null, onDone: () -> Unit) {
+  Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+    GlowOrb("check", theme.success, 108)
+    Text(title, variant = Variant.Heading)
+    Text(detail, variant = Variant.Small, align = TextAlign.Center, tabular = true)
+  }
+  extra?.invoke()
+  Button("Done", onDone, size = ButtonSize.Lg, fullWidth = true)
 }
 
 /** "Encrypt my Drive backup": turn on (new sync password), unlock on another phone, turn off, or reset. */

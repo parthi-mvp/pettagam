@@ -1,5 +1,6 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.ui.TabPage
 import com.pettagam.app.components.DayHead
 import com.pettagam.app.ui.TextTabs
 import androidx.compose.foundation.background
@@ -97,9 +98,10 @@ fun TransactionsScreen() {
   val now = remember { System.currentTimeMillis() }
   val q = search.trim()
 
-  LazyColumn(
+  val list = rememberLazyListState()
+  TabPage({ list.canScrollBackward }) { LazyColumn(
     Modifier.fillMaxSize().background(t.canvas).statusBarsPadding().imePadding(),
-    state = rememberLazyListState(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 172.dp),
+    state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 172.dp),
   ) {
     item("top") {
       Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
@@ -156,7 +158,7 @@ fun TransactionsScreen() {
       item("d${d.key}") { DayHead(d, now) }
       items(d.rows, { it.id }) { TxnRowItem(it) }
     }
-  }
+  } }
 }
 
 @Composable
