@@ -88,6 +88,7 @@ fun AlertEditor(
         onChange { x -> if (v == "atm") x.copy(atm = true, type = "expense", categoryId = null) else x.copy(atm = false, type = v, categoryId = if (v == x.type) x.categoryId else null) }
       })
     }
+    if (c.announced) Text("The bank said it would take this card bill, but sent no alert that it did. Check your account, and untick it if it wasn’t paid.", variant = Variant.Small)
     if (c.cardPayment) Text("Card bill payment: saved as a transfer from your bank to this card, not as income.", variant = Variant.Small)
 
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {

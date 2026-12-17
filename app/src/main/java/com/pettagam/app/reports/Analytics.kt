@@ -34,14 +34,14 @@ data class MonthPoint(val label: String, val start: Long, val income: Double, va
 
 private fun sliceOf(r: Row) = CategorySlice(r.str("id"), r.str("name") ?: "Uncategorised", r.str("color") ?: "#8E8E93", r.str("icon"), r.dbl("total") ?: 0.0)
 
-/** kind: "expense" | "income" */
-suspend fun categoryBreakdown(db: Db, from: Long, to: Long, kind: String = "expense"): List<CategorySlice> = db.all(
+/** kind: "expense" | "income". `accountId`: on that account only. */
+suspend fun categoryBreakdown(db: Db, from: Long, to: Long, kind: String = "expense", accountId: String? = null): List<CategorySlice> = db.all(
   """SELECT t.category_id AS id, COALESCE(c.name, 'Uncategorised') AS name, COALESCE(c.color, '#8E8E93') AS color, c.icon AS icon,
             SUM(t.amount) AS total
      FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.deleted = 0 AND t.type = ? AND t.date >= ? AND t.date < ?
+     WHERE t.deleted = 0 AND t.type = ? AND t.date >= ? AND t.date < ? AND (? IS NULL OR t.account_id = ?)
      GROUP BY t.category_id ORDER BY total DESC""",
-  listOf(kind, from, to),
+  listOf(kind, from, to, accountId, accountId),
 ).map(::sliceOf)
 
 data class PaymentMethod(val via: String?, val total: Double, val count: Int)

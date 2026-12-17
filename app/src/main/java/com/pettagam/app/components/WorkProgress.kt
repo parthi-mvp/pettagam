@@ -71,10 +71,10 @@ private fun Gathering(icon: String, flying: String) {
 
 /**
  * Work under way: what it is, how far (`fraction` null = can't be known, the bar just runs), and each step ticked
- * off. `flying`: what is being gathered (an envelope, a message), drawn drifting into the orb.
+ * off. `flying`: what is being gathered (an envelope, a message), drawn drifting into the orb. `art` replaces that picture.
  */
 @Composable
-fun WorkProgress(icon: String, title: String, detail: String, fraction: Float?, steps: List<String>, at: Int, flying: String) {
+fun WorkProgress(icon: String, title: String, detail: String, fraction: Float?, steps: List<String>, at: Int, flying: String, art: @Composable () -> Unit = { Gathering(icon, flying) }) {
   val c = theme
   // A phone that sleeps after 15 seconds would stop the work half way.
   val view = LocalView.current
@@ -84,7 +84,7 @@ fun WorkProgress(icon: String, title: String, detail: String, fraction: Float?, 
   }
   Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-      Gathering(icon, flying)
+      art()
       Text(title, variant = Variant.Heading)
       Text(detail, variant = Variant.Small, align = TextAlign.Center, tabular = true)
     }

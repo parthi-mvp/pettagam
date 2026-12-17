@@ -1,5 +1,7 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.lib.payoutKind
+import com.pettagam.app.lib.kindLabel
 import androidx.compose.ui.platform.LocalFocusManager
 import kotlin.math.sign
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -18,12 +20,7 @@ import com.pettagam.app.ui.RowDivider
 import com.pettagam.app.ui.FormRow
 import com.pettagam.app.ui.FormPanel
 import com.pettagam.app.ui.glow
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
 import android.net.Uri
-import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,7 +89,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
-import androidx.exifinterface.media.ExifInterface
 import com.pettagam.app.App
 import com.pettagam.app.ai.AiDraft
 import com.pettagam.app.ai.Cat
@@ -119,11 +115,14 @@ import com.pettagam.app.db.linkTransaction
 import com.pettagam.app.db.listAccounts
 import com.pettagam.app.db.listCategories
 import com.pettagam.app.db.listInvestments
+import com.pettagam.app.db.listVehicles
+import com.pettagam.app.db.vehicleHint
 import com.pettagam.app.db.save
 import com.pettagam.app.db.softDelete
 import com.pettagam.app.db.str
 import com.pettagam.app.db.tagTotals
 import com.pettagam.app.db.useLiveQuery
+import com.pettagam.app.lib.photoBase64
 import com.pettagam.app.lib.STARTER_TAGS
 import com.pettagam.app.lib.defaultInflowKind
 import com.pettagam.app.lib.haptic
@@ -174,7 +173,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.Collator
 import kotlin.math.max
@@ -224,23 +222,6 @@ private fun FadeIn(dir: Int = 0, content: @Composable ColumnScope.() -> Unit) {
   Column(Modifier.fillMaxWidth().graphicsLayer { alpha = a.value; translationX = (1f - a.value) * dir * 40.dp.toPx() }, content = content)
 }
 
-/** The bill photo as base64 JPEG at quality 50, upright. */
-private fun billBase64(ctx: Context, uri: Uri): String {
-  val r = ctx.contentResolver
-  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-  r.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
-  // Only very large photos are scaled down, so decoding them can't run out of memory.
-  var sample = 1
-  while (max(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
-  var bmp = r.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }!!
-  val deg = runCatching { r.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } }.getOrNull() ?: 0
-  if (deg != 0) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
-  // shortcut: quality 50 keeps the upload to roughly 0.5-2 MB; resize further if providers reject big photos.
-  val out = ByteArrayOutputStream()
-  bmp.compress(Bitmap.CompressFormat.JPEG, 50, out)
-  return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransactionFormScreen(p: Params) {
@@ -267,6 +248,7 @@ fun TransactionFormScreen(p: Params) {
   var date by rememberSaveable { mutableStateOf(p["date"]?.takeIf { parseDate(it) != null } ?: toInputDate(System.currentTimeMillis())) }
   var merchant by rememberSaveable { mutableStateOf(p["merchant"] ?: "") }
   var note by rememberSaveable { mutableStateOf(p["note"] ?: "") }
+  var vehicleId by rememberSaveable { mutableStateOf(p["vehicleId"]?.ifEmpty { null }) }
   var tags by rememberSaveable { mutableStateOf(listOf<String>()) }
   // Scrolled until the amount header is gone under the status bar: the strip takes the page colour.
   val scroll = rememberScrollState()
@@ -289,6 +271,8 @@ fun TransactionFormScreen(p: Params) {
   val scanSheet = rememberSheetRef()
   val invSheet = rememberSheetRef()
   val investments = useLiveQuery(listOf("investments")) { listInvestments(it) }.data
+  val vehicles = useLiveQuery(listOf("vehicles")) { listVehicles(it) }.data ?: emptyList()
+  val hintId = useLiveQuery(listOf("transactions", "vehicles"), merchant) { vehicleHint(it, merchant) }.data
   val ai = aiReady()
 
   StackOptions(headerShown = false)
@@ -310,6 +294,7 @@ fun TransactionFormScreen(p: Params) {
     merchant = t.merchant ?: ""
     note = t.note ?: ""
     tags = parseTags(t.tags)
+    vehicleId = t.vehicleId
     via = t.via
     viaTouched = true
   }
@@ -353,7 +338,7 @@ fun TransactionFormScreen(p: Params) {
           id = ex?.id ?: "", type = t, amount = amt, accountId = accountId,
           toAccountId = if (t == "transfer") toAccountId else null, categoryId = if (t == "transfer") null else cat,
           date = ts, merchant = merchant.trim().ifEmpty { null }, note = note.trim().ifEmpty { null }, tags = tagsColumn(tags),
-          via = effectiveVia, source = ex?.source ?: "manual", smsHash = ex?.smsHash,
+          via = effectiveVia, source = ex?.source ?: "manual", smsHash = ex?.smsHash, vehicleId = if (t == "expense") vehicleId else null,
         ),
       )
       haptic.success()
@@ -419,7 +404,7 @@ fun TransactionFormScreen(p: Params) {
 
   fun readBill(uri: Uri) {
     scope.launch {
-      val b64 = withContext(Dispatchers.IO) { runCatching { billBase64(ctx, uri) }.getOrNull() }
+      val b64 = withContext(Dispatchers.IO) { runCatching { photoBase64(ctx, uri) }.getOrNull() }
       if (b64 != null) fill { accs, cats -> aiDraftFromImage(b64, accs, cats) }
     }
   }
@@ -720,6 +705,11 @@ fun TransactionFormScreen(p: Params) {
                 label = when (type) { "income" -> "Received via"; "transfer" -> "Moved via"; else -> "Paid via" },
               )
             }
+            if (type == "expense" && vehicles.isNotEmpty()) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+              Chips(vehicles.map { Choice(it.id, it.name) }, vehicleId, { vehicleId = if (it == vehicleId) null else it }, label = "Vehicle")
+              val hint = vehicles.find { it.id == hintId }
+              if (vehicleId == null && hint != null) Text("${merchant.trim()} was for ${hint.name} last time. Tap to use it.", Modifier.tap { vehicleId = hint.id }, Variant.Small, tone = Tone.Primary)
+            }
             Field("Note", note, { note = it }, multiline = true, placeholder = "Lunch with team")
             TagField(
               value = tags,
@@ -749,7 +739,7 @@ fun TransactionFormScreen(p: Params) {
             if (ex != null && ex.type != "transfer" && investments?.any { it.type != "chit" } == true) {
               OptionRow(
                 "This is an investment", { invSheet.present() },
-                subtitle = if (ex.type == "expense") "A SIP, FD, stocks… Moves it out of spending" else "Money back from an investment: a redemption or maturity",
+                subtitle = if (ex.type == "expense") "A SIP, FD, stocks… Moves it out of spending" else "Interest, a dividend, or money back from one",
                 trailing = { Icon("chevronRight", 18, chevron) },
               ) { IconTile("trend", size = 36) }
             }
@@ -807,12 +797,20 @@ fun TransactionFormScreen(p: Params) {
           {
             invSheet.dismiss()
             val ex = existing
-            if (ex != null) App.scope.launch {
-              linkTransaction(App.db, ex.id, i, if (ex.type == "income") "payout" else defaultInflowKind(i.type), null)
+            fun move(kind: String) = App.scope.launch {
+              linkTransaction(App.db, ex!!.id, i, kind, null)
               haptic.success()
-              toast.success("Moved to ${i.name}", if (usesUnits(i.type)) "Add the units on the entry." else null)
+              toast.success("Moved to ${i.name}", if (usesUnits(i.type) && kind != payoutKind(i.type)) "Add the units on the entry." else null)
               router.replace("/investment/${i.id}")
             }
+            // Money in is either what it earned or your own money back: only the person knows, and it changes what's still invested.
+            if (ex?.type == "income") dialog(
+              "What is this ${money(ex.amount)}?", "What it earned doesn’t change what you’ve put in. Money back from a sale or at the end does.",
+              listOf(
+                DialogButton("Cancel", "cancel"), DialogButton(kindLabel(i.type, "payout").replace("Maturity / payout", "Sale or maturity")) { move("payout") },
+                DialogButton(kindLabel(i.type, payoutKind(i.type))) { move(payoutKind(i.type)) },
+              ),
+            ) else if (ex != null) move(defaultInflowKind(i.type))
           },
           subtitle = "${INVESTMENT_TYPE_LABELS[i.type]} · ${money(i.currentValue)}",
         ) { IconTile("trend", size = 36) }

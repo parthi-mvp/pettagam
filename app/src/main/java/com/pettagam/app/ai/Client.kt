@@ -102,7 +102,7 @@ data class Message(val role: String, val content: String = "", val image: String
 // (OkHttp's default 10 s read timeout would cut off a model that is still thinking).
 private val http = OkHttpClient.Builder().callTimeout(60, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).writeTimeout(0, TimeUnit.SECONDS).build()
 
-/** Claude thinks before it answers, so a hard question can take longer. */
+/** Claude thinks before it answers, so a hard question can take longer; so do photos and long documents. */
 private val patient = http.newBuilder().callTimeout(150, TimeUnit.SECONDS).build()
 
 /** The provider answered with an error. */
@@ -134,13 +134,15 @@ suspend fun complete(body: JSONObject, override: AiConfig? = null, apiKey: Strin
   if (key.isNullOrEmpty()) throw Exception("Add an API key in More → AI assistant")
   val claude = isClaude(s.baseUrl)
   val json = body.has("response_format")
+  var sent = ""
   val req = Request.Builder().url(s.baseUrl.trim().replace(Regex("/+$"), "") + if (claude) "/messages" else "/chat/completions").apply {
     if (claude) claudeHeaders(key, s.model).forEach { (k, v) -> header(k, v) } else header("Authorization", "Bearer $key")
     val payload = if (claude) toClaude(body, s.model) else body.put("model", s.model)
-    post(payload.toString().toRequestBody("application/json".toMediaType()))
+    sent = payload.toString()
+    post(sent.toRequestBody("application/json".toMediaType()))
   }.build()
   return suspendCancellableCoroutine { cont ->
-    val call = (if (claude) patient else http).newCall(req)
+    val call = (if (claude || sent.length > 200_000) patient else http).newCall(req)
     cont.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
       override fun onFailure(call: Call, e: IOException) {

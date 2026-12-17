@@ -52,7 +52,11 @@ fun Modifier.glow(tint: Color, hero: Boolean = false, shape: Shape = if (hero) R
  * the top left, the icon on it. The centrepiece of a preview card (a new category, a budget's target).
  */
 @Composable
-fun GlowOrb(icon: String, tint: Color, size: Int = 108) {
+fun GlowOrb(icon: String, tint: Color, size: Int = 108) = GlowOrb(tint, size) { Icon(icon, (size * 0.26f).toInt(), it, 2f) }
+
+/** The same orb with anything on it; `content` gets the ink that reads on the disc. */
+@Composable
+fun GlowOrb(tint: Color, size: Int, content: @Composable (Color) -> Unit) {
   val lit = lerp(tint, Color.White, 0.32f)
   // White on a deep colour; on a pale one (amber, the pastels of dark themes) white fades away, so a dark shade of it.
   val ink = if (tint.luminance() > 0.3f) lerp(tint, Color.Black, 0.8f) else Color.White
@@ -73,7 +77,7 @@ fun GlowOrb(icon: String, tint: Color, size: Int = 108) {
       drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f), Color.Transparent), center.y - disc, center.y), disc, style = Stroke(1.dp.toPx()))
     },
     Alignment.Center,
-  ) { Icon(icon, (size * 0.26f).toInt(), ink, 2f) }
+  ) { content(ink) }
 }
 
 /** The top card of a settings page: an orb, where things stand in two lines, and the one control that matters most. */

@@ -1,5 +1,6 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.invest.searchNps
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +33,7 @@ import com.pettagam.app.ui.Variant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-fun canLinkPrice(t: String) = t == "mutual_fund" || t == "crypto"
+fun canLinkPrice(t: String) = t == "mutual_fund" || t == "crypto" || t == "nps"
 
 /** What the user picked: the price link to store and the fund / coin name. */
 data class PricePick(val link: PriceLink, val name: String)
@@ -46,11 +47,12 @@ private class PriceResult(val key: String, val title: String, val subtitle: Stri
 @Composable
 fun PriceLinkField(type: String, value: PriceLink, label: String?, onChange: (PricePick?) -> Unit) {
   val fund = type == "mutual_fund"
+  val nps = type == "nps"
   var q by rememberSaveable { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
   var results by remember { mutableStateOf<List<PriceResult>?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
-  val chosen: Any? = if (fund) value.mfScheme else value.coinId?.ifEmpty { null }
+  val chosen: Any? = if (fund) value.mfScheme else if (nps) value.npsScheme?.ifEmpty { null } else value.coinId?.ifEmpty { null }
   val scope = rememberCoroutineScope()
 
   fun search() {
@@ -60,6 +62,7 @@ fun PriceLinkField(type: String, value: PriceLink, label: String?, onChange: (Pr
     scope.launch {
       try {
         results = if (fund) searchFunds(q.trim()).map { f -> PriceResult(f.code.toString(), f.name, "AMFI code ${f.code}", PricePick(PriceLink().apply { mfScheme = f.code }, f.name)) }
+        else if (nps) searchNps(q.trim()).map { s -> PriceResult(s.code, s.name, s.code, PricePick(PriceLink().apply { npsScheme = s.code }, s.name)) }
         else searchCoins(q.trim()).map { c -> PriceResult(c.id, c.name, c.symbol.uppercase(), PricePick(PriceLink().apply { coinId = c.id }, c.name)) }
       } catch (e: CancellationException) {
         throw e
@@ -73,10 +76,10 @@ fun PriceLinkField(type: String, value: PriceLink, label: String?, onChange: (Pr
 
   if (chosen != null && results == null) {
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-      Text(if (fund) "Fund" else "Coin", variant = Variant.Small)
+      Text(if (fund) "Fund" else if (nps) "Scheme" else "Coin", variant = Variant.Small)
       OptionRow(
         title = label ?: chosen.toString(),
-        subtitle = if (fund) "Price: AMFI NAV, code $chosen" else "Price in ₹ from CoinGecko",
+        subtitle = if (fund) "Price: AMFI NAV, code $chosen" else if (nps) "Price: NPS NAV, $chosen" else "Price in ₹ from CoinGecko",
         active = true,
         onPress = { results = emptyList() },
         trailing = { Text("Change", variant = Variant.Caption) },
@@ -88,11 +91,11 @@ fun PriceLinkField(type: String, value: PriceLink, label: String?, onChange: (Pr
   Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.Bottom) {
       Field(
-        label = if (fund) "Find the fund (optional)" else "Find the coin (optional)",
+        label = if (fund) "Find the fund (optional)" else if (nps) "Find the scheme (optional)" else "Find the coin (optional)",
         value = q,
         onChange = { q = it },
         modifier = Modifier.weight(1f),
-        placeholder = if (fund) "Parag Parikh Flexi Cap Direct" else "Bitcoin",
+        placeholder = if (fund) "Parag Parikh Flexi Cap Direct" else if (nps) "HDFC E Tier I" else "Bitcoin",
         imeAction = ImeAction.Search,
         onSubmit = { search() },
         autoCorrect = false,
@@ -115,7 +118,7 @@ fun PriceLinkField(type: String, value: PriceLink, label: String?, onChange: (Pr
     }
     if (chosen != null) Button("Keep the current one", { results = null }, Modifier.fillMaxWidth(), variant = ButtonVariant.Link, size = ButtonSize.Sm)
     Text(
-      (if (fund) "Linked funds take the official NAV each day, so the value stays current." else "Linked coins update their price in rupees.") + " Only the search words are sent.",
+      (if (fund) "Linked funds take the official NAV each day, so the value stays current. Only the search words are sent." else if (nps) "Linked schemes take the NAV each working day. Holding more than one (E, C, G)? Add each as its own investment." else "Linked coins update their price in rupees. Only the search words are sent."),
       variant = Variant.Caption,
     )
   }

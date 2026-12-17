@@ -76,7 +76,7 @@ private fun RowScope.Tile(title: String, subtitle: String, icon: String, color: 
   }
 }
 
-/** The smaller pages, three to a row: an icon and a name say enough. */
+/** The smaller pages, side by side: an icon and a name say enough. */
 @Composable
 private fun RowScope.SmallTile(title: String, icon: String, color: String, path: String) {
   val tint = hex(color)
@@ -125,8 +125,11 @@ fun MoreScreen(p: Params) {
       Tile("Budgets", "Monthly limits and what’s left", "ms:speed", "#E4572E", "/budgets")
       Tile("Goals", "Save towards a trip, a phone, a fund", "ms:savings", "#12A150", "/goals")
     }
+    TilePair {
+      Tile("Garage", "Insurance, PUC and what your vehicles cost", "ms:garage", "#0E7C86", "/garage")
+      Tile("Categories", "Names, icons and colours for your entries", "ms:category", "#D6336C", "/categories")
+    }
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
-      SmallTile("Categories", "ms:category", "#D6336C", "/categories")
       SmallTile("Tags", "tag", "#0E9AA7", "/tags")
       SmallTile("Export", "ms:ios_share", "#C98A0B", "/export")
     }
@@ -144,7 +147,11 @@ fun MoreScreen(p: Params) {
         )
       }
       if (aiOn || isSmsReadingAvailable) Divider()
+      ListRow("Check a statement", icon = "ms:fact_check", iconColor = hex("#7A5AF8"), subtitle = "Find payments that are missing here", onPress = { router.push("/statement") })
+      Divider()
       ListRow("Gmail", icon = "ms:mail", iconColor = hex("#E4572E"), subtitle = "Payments your banks emailed about", onPress = { router.push("/settings/gmail") })
+      Divider()
+      ListRow("Zerodha Kite", icon = "ms:candlestick_chart", iconColor = hex("#12A150"), subtitle = "Your stocks and mutual funds", onPress = { router.push("/settings/kite") })
     }
 
     Group("Settings") {
@@ -174,6 +181,8 @@ fun MoreScreen(p: Params) {
         subtitle = if (sync.state != "off" && sync.pending > 0) "${sync.pending} change(s) to back up" else SYNC_LABEL[sync.state],
         onPress = { router.push("/settings/sync") },
       )
+      Divider()
+      ListRow("Erase everything", icon = "ms:delete_forever", iconColor = hex("#B23A2B"), subtitle = "Start fresh, like a new install", onPress = { router.push("/settings/reset") })
     }
 
     if (BuildConfig.DEBUG) {

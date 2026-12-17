@@ -107,6 +107,30 @@ private val MIGRATIONS = listOf(
   ALTER TABLE investment_entries ADD COLUMN account_id TEXT;
   ALTER TABLE investment_entries ADD COLUMN txn_id TEXT;
   """,
+  "ALTER TABLE accounts ADD COLUMN opening_date INTEGER;",
+  """
+  CREATE TABLE vehicles ($SYNC_COLS,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'car',
+    number TEXT,
+    insurance_until INTEGER,
+    puc_until INTEGER,
+    service_on INTEGER,
+    rc_until INTEGER,
+    tax_until INTEGER,
+    fastag_id TEXT,
+    notes TEXT
+  );
+  ALTER TABLE transactions ADD COLUMN vehicle_id TEXT;
+  """,
+  """
+  ALTER TABLE vehicles ADD COLUMN color TEXT;
+  ALTER TABLE vehicles ADD COLUMN insurer TEXT;
+  """,
+  """
+  ALTER TABLE vehicles ADD COLUMN third_party_until INTEGER;
+  ALTER TABLE vehicles ADD COLUMN third_party_insurer TEXT;
+  """,
 )
 
 /** Fixed ids so seeded categories are identical on every device and merge cleanly on sync. */

@@ -314,7 +314,7 @@ private fun Bills(d: JSONObject) {
   }
   val dues = d.optJSONArray("due").mapObjects { it }
   Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-    if (dues.isNotEmpty()) for (r in dues.take(5)) Dated(r.text("date"), r.name, if (r.text("kind") == "expected") "Usually comes" else if (r.text("kind") == "matures") "Matures" else "Due", if (r.has("total")) money(r.n("total")) else "")
+    if (dues.isNotEmpty()) for (r in dues.take(5)) Dated(r.text("date"), r.name, if (r.text("kind") == "expected") "Usually comes" else if (r.text("kind") == "matures") "Matures" else if (r.text("kind") == "arrives") "Paid to you" else "Due", if (r.has("total")) money(r.n("total")) else "")
     else for (r in d.rows.take(5)) Dated(r.text("next"), r.name, (r.text("every") ?: "").replaceFirstChar { it.uppercase() }, money(r.n("total")))
   }
 }

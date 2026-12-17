@@ -11,6 +11,7 @@ import com.pettagam.app.db.int
 import com.pettagam.app.db.isLiability
 import com.pettagam.app.db.listAccounts
 import com.pettagam.app.db.listCategories
+import com.pettagam.app.db.hasKnownValue
 import com.pettagam.app.db.listInvestmentEntries
 import com.pettagam.app.db.listInvestments
 import com.pettagam.app.db.long
@@ -19,6 +20,10 @@ import com.pettagam.app.db.str
 import com.pettagam.app.lib.PAYOUTS
 import com.pettagam.app.lib.calendarOf
 import com.pettagam.app.lib.dateSpan
+import com.pettagam.app.lib.detailLabels
+import com.pettagam.app.lib.enIN
+import com.pettagam.app.lib.nextDue
+import com.pettagam.app.lib.parseDetails
 import com.pettagam.app.lib.goalProgress
 import com.pettagam.app.lib.monthLabel
 import com.pettagam.app.lib.monthRange
@@ -72,7 +77,11 @@ private fun filters() = JSONObject()
   .put("category", string("Exact category name")).put("merchant", string("Part of the merchant's name")).put("account", string("Exact account name"))
   .put("tag", string("Exact tag")).put("min_amount", number("Only entries of at least this many rupees"))
 
-fun toolSpecs(transactions: Boolean): JSONArray = JSONArray().apply {
+/** Entries one answer can prepare from attached files. */
+internal const val MAX_FROM_FILES = 30
+
+fun toolSpecs(transactions: Boolean, files: Boolean = false): JSONArray = JSONArray().apply {
+  if (files) put(tool("open_statement", "Hand the attached bank or card statement (or long list of payments) to the app's statement reader. It adds the account if it's new, finds every payment, and checks them against the statement's own totals.", JSONObject()))
   put(tool("query_money", "Total spending or income between two days, optionally filtered, and split by group_by. Rows are biggest first (months and days in date order).",
     filters().put("group_by", enumOf("none", "category", "merchant", "payment_method", "account", "tag", "month", "day")).put("limit", number("Most rows to return, default 15")), "type", "from", "to", "group_by"))
   put(tool("compare_periods", "Compare spending or income between two periods, by category or merchant, biggest change first.",
@@ -100,13 +109,23 @@ fun toolSpecs(transactions: Boolean): JSONArray = JSONArray().apply {
     JSONObject().put("type", enumOf(*CREATABLE.toTypedArray())).put("amount", number("Rupees put in so far: the deposit, or the first installment")).put("institution", string("Bank, fund house, broker or insurer"))
       .put("name", string("Only if the user gave it a name, or for a fund or stock its name")).put("interest_rate", number("% a year, like 7.1")).put("start_date", string("YYYY-MM-DD, default today"))
       .put("tenure_months", number("How long it runs, in months: 1 year = 12")).put("tenure_days", number("Extra days, like 444 days")).put("maturity_date", string("YYYY-MM-DD, only if the user gave the date itself"))
+      
+      .put("payments", JSONObject().put("type", "array").put("description", "Payments or purchases already made, when a document lists them. The app adds them up.").put("items", JSONObject().put("type", "object").put("required", JSONArray(listOf("date", "amount")))
+        .put("properties", JSONObject().put("date", string("YYYY-MM-DD")).put("amount", number("Rupees paid, as printed")).put("units", number("Units bought with it")))))
+      .put("payouts", JSONObject().put("type", "array").put("description", "Money it has already paid to the user while it runs (survival or income benefit, cash bonus, interest, dividend). Never mixed into payments").put("items", JSONObject().put("type", "object").put("required", JSONArray(listOf("date", "amount")))
+        .put("properties", JSONObject().put("date", string("YYYY-MM-DD")).put("amount", number("Rupees received, as printed")))))
+      .put("income_amount", number("Rupees it will pay the user each time from now on (interest, rent, pension, a policy's benefit), only if stated. The app works out interest from the rate by itself")).put("income_every_months", number("1, 3, 6 or 12")).put("next_income_date", string("Next such payment to the user, YYYY-MM-DD, if stated"))
+      .put("regular_payments_in_all", number("How many regular payments there are from first to last, like 15 for a 15-year yearly premium. The app works out the last date"))
+      .put("last_payment_date", string("The final regular payment, YYYY-MM-DD, when they stop before maturity")).put("maturity_amount", number("What the document says it pays at maturity, in full. Never work it out"))
+      .put("details", JSONObject().put("type", "array").put("description", "Other facts from a document, up to 12, like ${listOf("lic", "fd", "mutual_fund").flatMap(::detailLabels).joinToString(", ")}, nominee, surrender value").put("items", JSONObject().put("type", "object").put("required", JSONArray(listOf("label", "value")))
+        .put("properties", JSONObject().put("label", string("1 to 3 words")).put("value", string("As printed; amounts like ₹24,80,000")))))
       .put("interest_paid", enumOf(*PAYOUTS.map { it.value }.toTypedArray())).put("units", number("Units, shares or grams bought")).put("regular_amount", number("SIP, RD installment or premium, if it repeats"))
-      .put("regular_every_months", number("1, 3, 6 or 12")).put("next_date", string("Next regular payment, YYYY-MM-DD")).put("purity", enumOf("24K", "22K", "18K")).put("tax_saver", JSONObject().put("type", "boolean").put("description", "5-year tax-saver FD, or ELSS fund"))
+      .put("regular_every_months", number("1, 3, 6 or 12")).put("next_date", string("Next regular payment, YYYY-MM-DD")).put("purity", enumOf("24K", "22K", "18K", "999", "925")).put("tax_saver", JSONObject().put("type", "boolean").put("description", "5-year tax-saver FD, or ELSS fund"))
       .put("account", string("Exact account name it was paid from, when said")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
     "type", "amount"))
   put(tool("prepare_account", "Prepare a new account: bank, card, wallet, cash, loan, or money lent to / borrowed from a person.",
     JSONObject().put("type", enumOf(*ACCOUNT_TYPE_LABELS.keys.toTypedArray())).put("institution", string("Bank or company, or the person for lent / borrowed")).put("name", string("Only if the user gave it its own name"))
-      .put("balance", number("Balance now; for cards and loans the amount owed now")).put("last4", string("Last 4 digits of the account or card")).put("debit_card_last4", string("Bank accounts: the debit card's last 4"))
+      .put("balance", number("Balance now; for cards and loans the amount owed now")).put("last4", string("Last 4 digits of the account or card")).put("balance_date", string("Only from a document: the day that balance was true, YYYY-MM-DD")).put("debit_card_last4", string("Bank accounts: the debit card's last 4"))
       .put("credit_limit", number("Cards")).put("statement_day", number("Cards: day of the month")).put("due_day", number("Cards: payment due day. Loans: EMI day")).put("interest_rate", number("Loans: % a year")).put("emi", number("Loans: monthly EMI"))
       .put("network", enumOf("visa", "mastercard", "rupay", "amex", "diners", "discover", "maestro", "unionpay")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
     "type"))
@@ -134,7 +153,10 @@ fun toolSpecs(transactions: Boolean): JSONArray = JSONArray().apply {
 }
 
 /** One question's lookups: runs them and remembers their results for the report. */
-class Lookups(private val db: Db, private val transactions: Boolean, private val notes: Boolean, private val now: Long = System.currentTimeMillis()) {
+class Lookups(private val db: Db, private val transactions: Boolean, private val notes: Boolean, private val now: Long = System.currentTimeMillis(),
+  /** A document or photo is in view. */ val files: Boolean = false,
+  /** It came with this very question: what it doesn't say is listed on the cards instead of asked first. */ private val justAttached: Boolean = false,
+) {
   private val results = LinkedHashMap<String, JSONObject>()
   private val cards = LinkedHashMap<String, AnswerCard>()
 
@@ -147,12 +169,18 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
   var drafts = emptyList<EntryDraft>()
     private set
 
+  /** The files go to the statement reader. */
+  var statement = false
+    private set
+
   /** The first of them corrects one prepared in an earlier answer. */
   var correctsEarlier = false
     private set
 
   private suspend fun prepare(name: String, a: JSONObject): String {
-    if (drafts.size >= 5) throw ToolError("At most 5 entries at a time: let the user save these first")
+    val most = if (files) MAX_FROM_FILES else 5
+    if (drafts.size >= most) throw ToolError("At most $most entries at a time: let the user save these first")
+    if (justAttached) a.put("asked", true)
     val d = when (name) {
       "prepare_transaction" -> draftTransaction(db, a, now)
       "prepare_new_investment" -> draftNewInvestment(db, a, now)
@@ -164,7 +192,7 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
     if (a.optBoolean("corrects_previous")) { if (drafts.isEmpty()) correctsEarlier = true else drafts = drafts.dropLast(1) }
     drafts = drafts + d
     return obj(
-      "prepared" to true, "name" to mask(d.title), "date" to ymd(d.date).takeIf { !d.isRecord }, "similar_entry_exists" to d.duplicate.takeIf { it }, "matures" to d.create?.maturity?.let(::ymd), "estimated_at_maturity" to d.atMaturity()?.let(::rupees),
+      "prepared" to true, "name" to mask(d.title), "date" to ymd(d.date).takeIf { !d.isRecord }, "similar_entry_exists" to d.duplicate.takeIf { it }, "matures" to d.create?.maturity?.let(::ymd), "payments_added_up" to d.create?.payments?.takeIf { it.isNotEmpty() }?.let { "${it.size} payments, ₹${enIN(d.amount, 0, 2)}" }, "payouts_added_up" to d.create?.payouts?.takeIf { it.isNotEmpty() }?.let { p -> "${p.size} payouts, ₹${enIN(p.sumOf { it.amount }, 0, 2)}" }, "estimated_at_maturity" to d.atMaturity()?.let(::rupees),
       "not_set" to d.missing.takeIf { it.isNotEmpty() }?.joinToString(", "), "changes_existing_budget_of" to d.fields["was"],
       "note" to "The user sees it as a card with a Save button. It is NOT saved yet: ask them to check it and tap Save. Don't repeat every detail.",
     ).toString()
@@ -173,6 +201,11 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
   /** Runs a lookup; the returned text is what the AI reads. Wrong arguments come back as an "error". */
   suspend fun run(name: String, args: JSONObject): String = try {
     if (name == "make_report") makeReport(args)
+    else if (name == "open_statement") {
+      if (!files) throw ToolError("No file is attached")
+      statement = true
+      obj("ready" to true, "note" to "The user sees a button that opens the statement reader. Nothing is added yet: tell them to tap it. Don't prepare its payments or account yourself.").toString()
+    }
     else if (name in PREPARES) prepare(name, args)
     else {
       val r = lookup(name, args)
@@ -422,11 +455,16 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
   private suspend fun investments(): JSONObject {
     val list = listInvestments(db)
     val rows = list.sortedByDescending { it.currentValue }.map { i ->
-      val xirr = if (i.type == "chit") null else returnOf(listInvestmentEntries(db, i.id), i.currentValue, now)
+      val d = parseDetails(i)
+      val entries = listInvestmentEntries(db, i.id)
+      val xirr = if (i.type == "chit" || !hasKnownValue(i.type, entries)) null else returnOf(entries, i.currentValue, now)
       obj(
         "name" to mask(i.name), "type" to (INVESTMENT_TYPE_LABELS[i.type] ?: i.type), "put_in" to rupees(i.investedAmount), "total" to rupees(i.currentValue),
         "gain" to if (i.type == "chit") null else rupees(i.currentValue - i.investedAmount), "yearly_return_percent" to xirr?.takeIf { it.isFinite() }?.let { Math.round(it * 1000) / 10.0 },
-        "interest_percent" to i.interestRate, "matures" to i.maturityDate?.takeIf { it > 0 }?.let(::ymd),
+        "interest_percent" to i.interestRate, "matures" to i.maturityDate?.takeIf { it > 0 }?.let(::ymd), "paid_out_so_far" to entries.filter { it.kind == "dividend" || it.kind == "interest" }.sumOf { it.amount }.takeIf { it > 0 }?.let(::rupees), "pays_at_maturity" to d.maturityAmount?.let(::rupees),
+        "pays_you" to d.income?.amount?.let(::rupees), "pays_you_next" to d.income?.let { nextDue(it, now) }?.let(::ymd),
+        "regular_payment" to d.schedule?.amount?.let(::rupees), "next_payment" to d.schedule?.let { nextDue(it, now) }?.let(::ymd), "last_payment" to d.schedule?.last?.let(::ymd),
+        "details" to d.info.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.first}: ${mask(it.second)}" },
       )
     }
     return obj("total" to rupees(list.sumOf { it.currentValue }), "put_in" to rupees(list.sumOf { it.investedAmount }), "rows" to JSONArray(rows))

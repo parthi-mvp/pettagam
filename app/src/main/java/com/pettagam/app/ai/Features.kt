@@ -272,7 +272,7 @@ private fun chitFacts(inv: Investment, entries: List<InvestmentEntry>): Any {
 }
 
 /** The stored details JSON as is ({} when missing or unreadable). */
-private fun detailsJson(inv: Investment): Any = parseDetails(inv).json
+private fun detailsJson(inv: Investment): Any = parseDetails(inv).copy().apply { info = info.map { it.first to mask(it.second)!! } }.json
 
 /** Plain-language read on one investment: returns, maturity, what to watch. */
 suspend fun aiExplainInvestment(inv: Investment, entries: List<InvestmentEntry>): String {

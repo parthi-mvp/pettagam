@@ -20,6 +20,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.pettagam.app.ai.EntryDraft
+import com.pettagam.app.ai.Payment
 import com.pettagam.app.ai.atMaturity
 import com.pettagam.app.ai.route
 import com.pettagam.app.catalog.networkById
@@ -84,12 +85,15 @@ fun DraftCard(d: EntryDraft, onSave: () -> Unit, onUndo: () -> Unit, onEdit: (()
     }
     d.create?.let { c ->
       val facts = listOfNotNull(
-        c.rate?.let { "Interest" to "${enIN(it, 0, 2)}% a year" }, c.maturity?.let { "Matures" to dateLabel(it) }, d.atMaturity()?.let { "About, at maturity" to money(it) },
+        c.rate?.let { "Interest" to "${enIN(it, 0, 2)}% a year" }, c.maturity?.let { "Matures" to dateLabel(it) }, if (c.maturityAmount != null) "Pays at maturity" to money(c.maturityAmount) else d.atMaturity()?.let { "About, at maturity" to money(it) },
         c.payout?.takeIf { it != "cumulative" }?.let { p -> "Interest paid" to (PAYOUTS.find { it.value == p }?.label ?: p) },
-        c.regular?.let { (scheduleOf(c.type)?.label ?: "Regular payment") to "${money(it)} ${EVERY_LABEL[c.every]?.lowercase() ?: ""}".trim() }, c.next?.let { "Next one" to dateLabel(it) },
+        c.regular?.let { (scheduleOf(c.type)?.label ?: "Regular payment") to "${money(it)} ${EVERY_LABEL[c.every]?.lowercase() ?: ""}".trim() }, c.next?.let { "Next one" to dateLabel(it) }, c.last?.let { "Last one" to dateLabel(it) },
+        c.income?.let { i -> "Pays you" to "${money(i.amount)} ${EVERY_LABEL[i.every]?.lowercase() ?: ""}".trim() }, c.income?.let { "From" to dateLabel(it.next) },
         c.purity?.let { "Purity" to it }, if (c.taxSaver) "Tax saver" to "Yes, 80C" else null,
-      )
+      ) + c.info
       Facts(facts)
+      Dated(c.payments, "payment", "made", false)
+      Dated(c.payouts, "payout", "received", true)
     }
     val extra = listOfNotNull(d.categoryName.takeIf { !d.isRecord }, d.units?.let { "${enIN(it)} units" }, d.note)
     if (extra.isNotEmpty()) Text(extra.joinToString(" · "), variant = Variant.Small, maxLines = 3)
@@ -134,7 +138,7 @@ private fun recordTitle(d: EntryDraft): String? = when (d.type) {
 
 /** What the big figure is. */
 private fun recordCaption(d: EntryDraft): String = when (d.type) {
-  "account" -> d.fields["type"].orEmpty().let { if (it == "lent") "They owe you" else if (isLiability(it)) "Owed now" else "Balance now" }
+  "account" -> d.fields["type"].orEmpty().let { if (it == "lent") "They owe you" else (if (isLiability(it)) "Owed " else "Balance ") + if (d.fields["since"] != null) "then" else "now" }
   "budget" -> "a month" + (d.fields["was"]?.toDoubleOrNull()?.let { ", was ${money(it)}" } ?: "")
   else -> "to save" + (d.fields["by"]?.toLongOrNull()?.let { " by ${dateLabel(it)}" } ?: "")
 }
@@ -146,12 +150,25 @@ private fun recordFacts(d: EntryDraft): List<Pair<String, String>> {
     return listOfNotNull(f["saved"]?.toDoubleOrNull()?.let { "Saved so far" to money(it) }, d.accountName?.let { "Saved in" to it }, perMonth?.let { "Needed a month" to money(it) })
   }
   return listOfNotNull(
-    f["last4"]?.let { "Ends in" to it }, f["card_last4"]?.let { "Debit card" to it }, f["limit"]?.toDoubleOrNull()?.let { "Credit limit" to money(it) }, f["statement_day"]?.let { "Statement day" to it },
+    f["since"]?.toLongOrNull()?.let { "Balance as of" to dateLabel(it) }, f["last4"]?.let { "Ends in" to it }, f["card_last4"]?.let { "Debit card" to it }, f["limit"]?.toDoubleOrNull()?.let { "Credit limit" to money(it) }, f["statement_day"]?.let { "Statement day" to it },
     f["due_day"]?.let { (if (f["type"] == "loan") "EMI day" else "Pay by day") to it }, f["rate"]?.let { "Interest" to "$it% a year" }, f["emi"]?.toDoubleOrNull()?.let { "EMI" to money(it) },
     networkById(f["network"])?.let { "Network" to it.name },
   )
 }
 
+@Composable
+private fun Dated(all: List<Payment>, what: String, done: String, income: Boolean) {
+  if (all.isNotEmpty()) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+    Text("${all.size} $what${if (all.size == 1) "" else "s"} $done", variant = Variant.Caption)
+    for (p in all.takeLast(8).reversed()) Row(Modifier.fillMaxWidth()) {
+      Text(dateLabel(p.date), Modifier.weight(1f), Variant.Small)
+      Text((if (income) "+" else "") + money(p.amount, p.amount % 1 != 0.0), variant = Variant.Small, weight = 500, tone = if (income) Tone.Success else Tone.Default, tabular = true)
+    }
+    if (all.size > 8) Text("and ${all.size - 8} earlier", variant = Variant.Caption)
+  }
+}
+
+/** Labels and values, two to a row. */
 @Composable
 private fun Facts(facts: List<Pair<String, String>>) {
   for (pair in facts.chunked(2)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {

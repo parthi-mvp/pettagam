@@ -3,11 +3,17 @@ package com.pettagam.app.screens
 import com.pettagam.app.components.SplitBar
 import com.pettagam.app.components.DueRow
 import com.pettagam.app.components.DueTile
+import com.pettagam.app.ui.Field
+import com.pettagam.app.ui.GlowOrb
 import com.pettagam.app.ui.Headline
+import com.pettagam.app.ui.Sheet
+import com.pettagam.app.ui.rememberSheetRef
 import com.pettagam.app.ui.Reading
 import androidx.compose.foundation.layout.widthIn
 import com.pettagam.app.components.MonthDial
 import com.pettagam.app.theme.FontFigures
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import com.pettagam.app.ui.Panel
 import androidx.compose.animation.core.Animatable
@@ -56,16 +62,20 @@ import com.pettagam.app.components.BUDGET_TEXT
 import com.pettagam.app.components.ChestMark
 import com.pettagam.app.components.Icon
 import com.pettagam.app.components.MonthSpendBars
-import com.pettagam.app.components.RankedShareItem
+import com.pettagam.app.components.topShares
 import com.pettagam.app.components.RankedShares
 import com.pettagam.app.components.MonthValue
 import com.pettagam.app.components.categoryIcon
 import com.pettagam.app.db.listTransactions
 import com.pettagam.app.db.useLiveQuery
+import com.pettagam.app.lib.Kv
 import com.pettagam.app.lib.dateLabel
 import com.pettagam.app.lib.dayMonth
 import com.pettagam.app.lib.haptic
 import com.pettagam.app.lib.money
+import com.pettagam.app.lib.papersDue
+import com.pettagam.app.lib.paperLine
+import com.pettagam.app.db.listVehicles
 import com.pettagam.app.lib.monthRange
 import com.pettagam.app.lib.nextMonthDay
 import com.pettagam.app.lib.tidyName
@@ -84,7 +94,6 @@ import com.pettagam.app.sync.syncNow
 import com.pettagam.app.sync.useSyncStatus
 import com.pettagam.app.theme.Duration
 import com.pettagam.app.theme.EASE_OUT
-import com.pettagam.app.theme.FontTamil
 import com.pettagam.app.theme.hex
 import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Amount
@@ -125,6 +134,44 @@ private fun SyncIcon(label: String, spinning: Boolean, bg: Color, ink: Color, on
   }
   Box(Modifier.pressable(0.9f, label = label, onPress = onPress).clip(CircleShape).background(bg).size(32.dp), Alignment.Center) {
     Icon("sync", 15, ink, 2.4f, Modifier.graphicsLayer { rotationZ = turn.value * 360f })
+  }
+}
+
+private const val NAME_KEY = "profile.name"
+
+internal fun greeting(hour: Int) = when (hour) { in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; else -> "Good evening" }
+
+/** The top of Home: your initial as a lit orb, the greeting and your name. Tap to set or change the name (kept on this phone). */
+@Composable
+private fun Greeting(now: Calendar, modifier: Modifier = Modifier) {
+  var name by remember { mutableStateOf(Kv.getItem(NAME_KEY).orEmpty()) }
+  var draft by remember { mutableStateOf("") }
+  val sheet = rememberSheetRef()
+  val hello = greeting(now.get(Calendar.HOUR_OF_DAY))
+  val date = SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(now.time)
+  val label = if (name.isEmpty()) "$hello. Add your name" else "$hello, $name. Change your name"
+  Row(
+    modifier.pressable(0.98f, label = label) { draft = name; sheet.present() }.semantics { heading() },
+    Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+  ) {
+    GlowOrb(theme.primary, 60) { ink ->
+      if (name.isEmpty()) ChestMark(20, ink)
+      else Text(String(Character.toChars(name.codePointAt(0))).uppercase(), color = ink, px = 18, line = 22, weight = 700, family = FontFigures)
+    }
+    Column(Modifier.weight(1f)) {
+      Text(if (name.isEmpty()) date else "$hello · $date", variant = Variant.Caption, maxLines = 1)
+      Text(name.ifEmpty { hello }, variant = Variant.Display, px = 24, line = 30, letterSpacing = -0.4, maxLines = 1)
+      if (name.isEmpty()) Text("Add your name", variant = Variant.Caption, weight = 500, tone = Tone.Primary)
+    }
+  }
+  val save = {
+    name = draft.trim()
+    Kv.setItem(NAME_KEY, name)
+    sheet.dismiss()
+  }
+  Sheet(sheet, "What should we call you?", "Shown at the top of Home. Kept on this phone.") {
+    Field("Your name", draft, { draft = it }, capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done, onSubmit = save, autoFocus = true, maxLength = 30)
+    Button("Save", save, Modifier.fillMaxWidth())
   }
 }
 
@@ -187,6 +234,7 @@ fun HomeScreen() {
   val budget = useLiveQuery(listOf("budgets", "transactions", "categories"), start, keep = "home.budget") { budgetOverview(it, start, end) }.data
   val atRisk = (budget?.categories ?: emptyList()).filter { it.status.state != "ok" }.take(2)
   val tips = useLiveQuery(listOf("transactions", "accounts", "investments"), keep = "home.tips") { insights(it) }.data
+  val papers = useLiveQuery(listOf("vehicles"), keep = "home.papers") { papersDue(listVehicles(it)) }.data
   val recent = useLiveQuery(listOf("transactions", "accounts", "categories"), keep = "home.recent") { listTransactions(it, limit = 5) }.data
   // Bank SMS since the last import (no AI): checked on open, on return to the app and after imports.
   // Wrapped in a list so "not loaded yet" and "SMS can't be read here" (null) stay apart.
@@ -205,13 +253,7 @@ fun HomeScreen() {
   val monthName = SimpleDateFormat("MMMM", Locale.ENGLISH).format(Date())
   // Last month's running total on the same day, for "₹X less than Oct by today".
   val prevByToday = pace?.let { it.previous.getOrNull(min(it.today, it.previous.size - 1)) ?: 0.0 } ?: 0.0
-  // Top five categories, the rest folded into one "Other" row.
-  val shares = run {
-    val list = (cats ?: emptyList()).filter { it.total > 0 }
-    val top = list.take(5).map { RankedShareItem(it.id ?: it.name, it.name, it.color, categoryIcon(it.name, null, it.icon), it.total) }
-    val rest = list.drop(5).sumOf { it.total }
-    if (rest > 0) top + RankedShareItem("other", "Other", "#8E8E93", "ms:category", rest) else top
-  }
+  val shares = topShares(cats ?: emptyList())
   val avgSpend = if (!trend.isNullOrEmpty()) trend.sumOf { it.expense } / trend.size else 0.0
   val tip = tips?.find { !it.startsWith("Add a few") }
 
@@ -266,14 +308,7 @@ fun HomeScreen() {
         // Greeting + sync state
         Section(0) {
           Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            // Brand: the strongbox mark and name; the greeting lives in the net-worth card.
-            Row(Modifier.weight(1f).semantics(mergeDescendants = true) { heading(); contentDescription = "Pettagam" }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-              Box(Modifier.size(40.dp).background(c.hero, RoundedCornerShape(12.dp)), Alignment.Center) { ChestMark(24, c.brass) }
-              Column {
-                Text("Pettagam", variant = Variant.Display, px = 22, line = 26, letterSpacing = -0.3, maxLines = 1)
-                Text("பெட்டகம்", variant = Variant.Caption, tone = Tone.Brass, family = FontTamil)
-              }
-            }
+            Greeting(now, Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
               SyncIcon(syncLabel, sync.state == "syncing", syncBg, syncInk) {
                 if (sync.state == "error") scope.launch { runCatching { syncNow(App.db) } } else router.push("/settings/sync")
@@ -309,10 +344,10 @@ fun HomeScreen() {
             MonthDial(
               daily, now.getActualMaximum(Calendar.DAY_OF_MONTH), today, overall?.status?.used, overall?.status?.state ?: "ok", day, { day = it },
               "${money(spent)} spent in $monthName" + if (overall != null) " of a ${money(overall.status.limit)} budget" else "",
-              Modifier.align(Alignment.CenterHorizontally).widthIn(max = 300.dp).fillMaxWidth(0.88f),
+              Modifier.align(Alignment.CenterHorizontally).widthIn(max = 360.dp).fillMaxWidth(),
             ) {
               val d = day
-              Column(Modifier.fillMaxWidth(0.52f), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+              Column(Modifier.fillMaxWidth(0.44f), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
                 Text(if (d != null) dayMonth(start + d * 86_400_000L + 43_200_000L, false) else "Spent", variant = Variant.Small)
                 Text(money(if (d != null) daily.getOrElse(d) { 0.0 } else spent), weight = 600, px = 30, line = 36, letterSpacing = -0.8, family = FontFigures, align = TextAlign.Center, fit = true)
                 Text(
@@ -359,6 +394,19 @@ fun HomeScreen() {
         } else if (isSmsReadingAvailable && pendingLoaded && pending == null) {
           // SMS can't be read yet (no permission): the plain prompt; Review asks for it.
           Section(1) { SmsCard("Bank SMS", "Turn your bank alerts into entries") }
+        }
+
+        // A vehicle's paper about to expire, or expired: the most pressing one.
+        papers?.firstOrNull()?.let { d ->
+          Section(1) {
+            Panel {
+              ListRow(
+                "${d.vehicle.name} · ${d.paper.label}", icon = d.paper.icon, iconColor = paperColor(d.date),
+                subtitle = paperLine(d.paper, d.date) + if (papers.size > 1) " · ${papers.size - 1} more" else "", subtitleColor = paperColor(d.date),
+                onPress = { if (papers.size > 1) router.push("/garage") else router.push("/vehicle", "id" to d.vehicle.id) },
+              )
+            }
+          }
         }
 
         // Dues

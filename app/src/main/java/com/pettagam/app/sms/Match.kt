@@ -70,6 +70,9 @@ fun isPaymentTwin(seen: List<SeenPayment>, amount: Double, date: Long) =
  */
 class KnownEntry(val type: String, val accountId: String?, val toAccountId: String?, val amount: Double, val date: Long, val typed: Boolean, note: String?, var used: Boolean = false) {
   val marks = paymentMarks(note)
+  val mandateDone = isMandateDone(note)
+  /** Already matched with its second alert (the mandate's, or the spend's). */
+  var paired = false
 }
 
 private val REF = Regex("(?<![0-9])[0-9]{12}(?![0-9])")
@@ -91,7 +94,8 @@ private const val TWIN_NO_ACCOUNT_MS = 2 * 3_600_000L
  * account (one reference covers both sides of a transfer between your own accounts, and those are two entries).
  * Then a shared reference or the same exact second is proof, however many alerts a bank sends about it. Without
  * proof, being close in time (the same day for entries typed by hand: their time is a guess) counts once per entry,
- * so two real payments of the same amount stay two.
+ * so two real payments of the same amount stay two. An auto-pay's "success" alert comes on top of the spend alert,
+ * so one of each, close together, is one payment.
  */
 fun claimTwin(known: List<KnownEntry>, p: ParsedSms, accountId: String?, sms: RawSms): Boolean {
   val marks = paymentMarks(sms.body)
@@ -103,10 +107,13 @@ fun claimTwin(known: List<KnownEntry>, p: ParsedSms, accountId: String?, sms: Ra
   fun gap(k: KnownEntry) = abs(k.date - sms.date)
   val same = known.filter(::sameMove)
   val proven = same.filter { k -> k.marks.refs.any { it in marks.refs } || (gap(k) <= 2 * TWIN_ALERT_MS && k.marks.seconds.any { it in marks.seconds }) }
+  val mandateDone = isMandateDone(sms.body)
+  fun sameDay(k: KnownEntry) = toInputDate(k.date) == toInputDate(sms.date)
+  if (proven.isEmpty()) same.filter { k -> !k.paired && k.mandateDone != mandateDone && (mandateDone || !k.typed) && (gap(k) <= TWIN_NO_ACCOUNT_MS || (k.typed && sameDay(k))) }.minByOrNull(::gap)?.let { it.paired = true; return true }
   val hit = proven.firstOrNull() ?: same.filter { k ->
     !k.used && (marks.refs.isEmpty() || k.marks.refs.isEmpty()) && when { // two different references: two payments
       accountId == null -> gap(k) <= TWIN_NO_ACCOUNT_MS
-      k.typed -> toInputDate(k.date) == toInputDate(sms.date)
+      k.typed -> sameDay(k)
       else -> gap(k) <= TWIN_ALERT_MS
     }
   }.minByOrNull(::gap) ?: return false

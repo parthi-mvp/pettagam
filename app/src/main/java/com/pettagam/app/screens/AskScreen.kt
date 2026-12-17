@@ -1,6 +1,23 @@
 package com.pettagam.app.screens
 
 import java.math.BigDecimal
+import android.net.Uri
+import android.util.Log
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.pettagam.app.ai.Attachment
+import com.pettagam.app.ai.MAX_PICTURES
+import com.pettagam.app.ai.pickDocument
+import com.pettagam.app.ai.paymentsJson
+import com.pettagam.app.ai.pickPhotos
+import com.pettagam.app.lib.infoJson
+import com.pettagam.app.ai.readAttachment
+import com.pettagam.app.ai.takePhoto
+import com.pettagam.app.statement.LockedStatement
+import com.pettagam.app.ui.Field
+import com.pettagam.app.ui.OptionRow
 import com.pettagam.app.ai.EntryDraft
 import com.pettagam.app.ai.saveDraft
 import com.pettagam.app.ai.undoDraft
@@ -166,6 +183,13 @@ fun AskScreen(p: Params) {
   val scroll = rememberScrollState()
   val scope = rememberCoroutineScope()
   val history = rememberSheetRef()
+  val attachSheet = rememberSheetRef()
+  val passwordSheet = rememberSheetRef()
+  var files by remember { mutableStateOf<List<Attachment>>(emptyList()) } // going along with the next question
+  var opening by remember { mutableStateOf(false) }
+  var locked by remember { mutableStateOf<Uri?>(null) }
+  var wrongPassword by remember { mutableStateOf(false) }
+  val pendingPick = remember { arrayOfNulls<String>(1) }
 
   // Back from a report (or a recreated screen): the chat is on disk, saved after every answer.
   LaunchedEffect(Unit) { if (turns.isEmpty()) ChatStore.load(chatId)?.let { if (turns.isEmpty()) turns = it.turns } }
@@ -207,11 +231,11 @@ fun AskScreen(p: Params) {
     if (status != "saving") App.scope.launch { runCatching { ChatStore.save(Chat(id, now.first { it.role == "user" }.text.take(80), System.currentTimeMillis(), now)) } }
   }
 
-  fun saveEntry(d: EntryDraft) {
-    if (!d.open) return
-    mark(d, "saving")
+  fun saveEntries(all: List<EntryDraft>) {
+    val ds = all.filter { it.open }
+    ds.forEach { mark(it, "saving") }
     App.scope.launch {
-      try {
+      for (d in ds) try {
         saveDraft(App.db, d)
         mark(d, "saved")
         haptic.success()
@@ -237,7 +261,7 @@ fun AskScreen(p: Params) {
     val f = d.fields
     when (d.type) {
       "account" -> return router.push(
-        "/account-form", "type" to f["type"], "name" to d.title, "institution" to f["institution"], "last4" to f["last4"], "cardLast4" to f["card_last4"], "opening" to plain(d.amount), "limit" to f["limit"],
+        "/account-form", "type" to f["type"], "name" to d.title, "institution" to f["institution"], "last4" to f["last4"], "cardLast4" to f["card_last4"], "opening" to plain(d.amount), "since" to toInputDate(f["since"]?.toLongOrNull()), "limit" to f["limit"],
         "billingDay" to f["statement_day"], "dueDay" to f["due_day"], "rate" to f["rate"], "emi" to f["emi"], "network" to f["network"], "notes" to d.note,
       )
       "budget" -> return router.push("/budget-form", "id" to f["budget_id"], "amount" to plain(d.amount), "categoryId" to d.categoryId, "overall" to if (d.categoryId == null) "1" else null)
@@ -249,6 +273,7 @@ fun AskScreen(p: Params) {
       return router.push(
         "/investment-form", "type" to c.type, "name" to d.investmentName, "institution" to c.institution, "invested" to plain(d.amount), "quantity" to plain(d.units), "rate" to plain(c.rate),
         "start" to toInputDate(d.date), "maturity" to toInputDate(c.maturity), "payout" to c.payout, "planAmount" to plain(c.regular), "planEvery" to c.every.toString(), "planNext" to toInputDate(c.next),
+        "planLast" to toInputDate(c.last), "maturityAmount" to plain(c.maturityAmount), "incomeAmount" to plain(c.income?.amount), "incomeEvery" to c.income?.every?.toString(), "incomeNext" to toInputDate(c.income?.next), "info" to infoJson(c.info).toString(), "payments" to paymentsJson(c.payments).toString(), "payouts" to paymentsJson(c.payouts).toString(),
         "purity" to c.purity, "taxSaver" to if (c.taxSaver) "1" else null, "accountId" to d.accountId, "notes" to d.note,
       )
     }
@@ -258,12 +283,52 @@ fun AskScreen(p: Params) {
     )
   }
 
+  fun attach(read: suspend () -> List<Attachment>) {
+    if (opening) return
+    opening = true
+    scope.launch {
+      try {
+        val more = read()
+        if ((files + more).sumOf { it.pictures.size } > MAX_PICTURES) toast.error("Up to $MAX_PICTURES pictures at a time", "Send these first, then add the rest.") else files = files + more
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: LockedStatement) {
+        passwordSheet.present()
+      } catch (e: Exception) {
+        Log.w("Ask", "can't open the file", e)
+        haptic.error()
+        dialog("Couldn’t open this file", e.message ?: "It couldn’t be read (${e.javaClass.simpleName}).")
+      } finally {
+        opening = false
+      }
+    }
+  }
+
+  fun openFile(uri: Uri, password: String? = null) = attach {
+    try {
+      listOf(readAttachment(uri, password)).also { locked = null; passwordSheet.dismiss() }
+    } catch (e: LockedStatement) {
+      wrongPassword = password != null
+      locked = uri
+      throw e
+    }
+  }
+
+  // The camera or picker opens once the sheet has closed, so the two don't collide.
+  fun onAttachSheetClosed() {
+    val what = pendingPick[0] ?: return
+    pendingPick[0] = null
+    if (what == "file") scope.launch { runCatching { pickDocument() }.getOrNull()?.let { openFile(it) } }
+    else attach { if (what == "camera") listOfNotNull(takePhoto()) else pickPhotos().map { readAttachment(it) } }
+  }
+
   fun send(text: String, spoken: Boolean = false, byVoice: Boolean = false) {
-    val question = text.trim()
-    if (question.isEmpty() || busy) return
-    val asked = turns.dropLastWhile { it.role == "user" } + ChatTurn("user", question) // an unanswered question is replaced
+    val question = text.trim().ifEmpty { if (files.isNotEmpty()) "Add what’s in this" else "" }
+    if (question.isEmpty() || busy || opening) return
+    val asked = turns.dropLastWhile { it.role == "user" } + ChatTurn("user", question, files = files.map { it.name }, attached = files) // an unanswered question is replaced
     turns = asked
     q = ""
+    files = emptyList()
     answer(asked, spoken, byVoice)
   }
 
@@ -276,6 +341,7 @@ fun AskScreen(p: Params) {
     job?.cancel()
     chatId = id
     turns = t
+    files = emptyList()
     error = null
     reply = null
   }
@@ -302,6 +368,25 @@ fun AskScreen(p: Params) {
 
   HistorySheet(history, chatId) { id, t -> open(id, t) }
 
+  Sheet(attachSheet, "Add a photo or file", "The AI reads it and prepares the accounts, investments or entries. You check them before anything is saved.", onDismiss = { onAttachSheetClosed() }) {
+    val go = { what: String -> pendingPick[0] = what; attachSheet.dismiss() }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+      OptionRow("Take a photo", { go("camera") }, subtitle = "A bill, FD receipt, passbook or policy") { IconTile("camera", size = 40) }
+      OptionRow("Choose photos", { go("photos") }, subtitle = "Photos or screenshots, up to $MAX_PICTURES") { IconTile("image", size = 40) }
+      OptionRow("Choose a file", { go("file") }, subtitle = "PDF, CSV or picture: statements, fund reports") { IconTile("ms:description", size = 40) }
+      Text("Photos and scanned pages go to your AI provider as they are, with any names and numbers on them. From other files, account numbers, PANs and emails are masked.", variant = Variant.Caption)
+    }
+  }
+  Sheet(passwordSheet, "This PDF has a password", "The email it came with says what it is. It’s kept encrypted on this phone, for the next one.") {
+    var password by remember(locked) { mutableStateOf("") }
+    val unlock = { val u = locked; if (u != null && password.isNotEmpty()) openFile(u, password) }
+    Field(
+      "PDF password", password, { password = it; wrongPassword = false }, error = if (wrongPassword) "That password doesn’t open it" else null, keyboard = KeyboardType.Password,
+      capitalization = KeyboardCapitalization.None, autoCorrect = false, visual = PasswordVisualTransformation(), imeAction = ImeAction.Done, onSubmit = unlock,
+    )
+    Button("Open", unlock, fullWidth = true, loading = opening, enabled = password.isNotEmpty() && !opening)
+  }
+
   val openReport = { r: Report ->
     voice = false
     router.push("/ai-report", "chat" to chatId, "id" to r.id)
@@ -309,7 +394,7 @@ fun AskScreen(p: Params) {
 
   BackHandler(voice) { voice = false }
 
-  val canSend = q.isNotBlank() && !busy
+  val canSend = (q.isNotBlank() || files.isNotEmpty()) && !busy && !opening
 
   // ScrollView's onContentSizeChange → scrollToEnd: follow the content height once it is laid out.
   LaunchedEffect(Unit) { snapshotFlow { scroll.maxValue }.collect { if (turns.isNotEmpty()) scroll.animateScrollTo(it) } }
@@ -325,18 +410,30 @@ fun AskScreen(p: Params) {
           Welcome(viewport - 32.dp, voice || viewport < 440.dp, { talk() }) { send(it) }
         } else {
           for (t in turns) {
-            if (t.role == "user") UserBubble(t.text) else {
+            if (t.role == "user") UserBubble(t.text, t.files) else {
               Answer(t.text, live = t === turns.last())
               t.cards.forEachIndexed { i, card -> Entering(delayMs = 120 + i * 120) { AnswerCardView(card) } }
             }
             t.drafts.forEachIndexed { i, d ->
-              Entering(delayMs = 120 + i * 120) { DraftCard(d, { saveEntry(d) }, { undoEntry(d) }, if (d.investmentId == null) ({ editEntry(d) }) else null, when (d.type) {
+              Entering(delayMs = 120 + i * 120) { DraftCard(d, { saveEntries(listOf(d)) }, { undoEntry(d) }, if (d.investmentId == null) ({ editEntry(d) }) else null, when (d.type) {
                 "create" -> ({ router.push("/investment/${d.id}") })
                 "account" -> ({ router.push("/accounts") })
                 "budget" -> ({ router.push("/budgets") })
                 "goal" -> ({ router.push("/goals") })
                 else -> null
               }) }
+            }
+            // Ones that look like a repeat stay for a tap of their own.
+            val fresh = t.drafts.filter { it.open && !it.duplicate }
+            if (fresh.size > 1) Button("Save all ${fresh.size}", { saveEntries(fresh) }, fullWidth = true, icon = "check")
+            if (t.statement) {
+              val from = turns.take(turns.indexOf(t)).lastOrNull { it.attached.isNotEmpty() }?.attached
+              Entering(delayMs = 120) {
+                Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
+                  Button("Read the whole statement", { if (from != null) readStatementFiles(from) }, fullWidth = true, icon = "ms:fact_check", enabled = from != null)
+                  Text(if (from != null) "Finds every payment, checks the totals, and can add the account." else "The file isn’t kept with the chat. Attach it again to read it.", variant = Variant.Small)
+                }
+              }
             }
             t.report?.let { r -> Entering { ReportCard(r) { openReport(r) } } }
             if (t === turns.last() && t.next.isNotEmpty() && !busy) Entering(Modifier.padding(top = 4.dp), delayMs = 300) { IdeaChips(t.next.map { Suggestion(it, "arrowRight") }, 1) { send(it) } }
@@ -367,20 +464,25 @@ fun AskScreen(p: Params) {
     if (talking) VoiceBar(useAi.getState().lang, busy, step, failed = error != null && !busy, reply, onAsk = { text, aloud -> send(text, aloud, byVoice = true) }, onStop = { job?.cancel() }, onClose = { voice = false })
     else Column {
     if (turns.isNotEmpty()) Divider()
+    if (files.isNotEmpty() || opening) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+      for (f in files) FileChip(f.name, f.text == null, theme.fg) { files = files - f }
+      if (opening) Text("Opening…", variant = Variant.Small)
+    }
     Row(
       Modifier.fillMaxWidth().then(dock),
       Arrangement.spacedBy(8.dp), Alignment.Bottom,
     ) {
       val shape = RoundedCornerShape(24.dp)
       Row(
-        Modifier.weight(1f).background(theme.surface, shape).border(1.dp, glowEdge(), shape).padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.weight(1f).background(theme.surface, shape).border(1.dp, glowEdge(), shape).padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         Arrangement.spacedBy(8.dp), Alignment.Bottom,
       ) {
+        Box(Modifier.pressable(0.9f, label = "Add a photo or file", enabled = !busy && !opening) { attachSheet.present() }.size(36.dp), Alignment.Center) { Icon("ms:attach_file", 22, theme.fgMuted) }
         TextInput(
           q, { q = it }, Modifier.weight(1f).heightIn(min = 36.dp, max = 120.dp).padding(vertical = 8.dp).semantics { contentDescription = "Your question" },
-          placeholder = if (turns.isEmpty()) "Type a question" else "Ask a follow-up", multiline = true, imeAction = ImeAction.Send, onSubmit = { send(q) },
+          placeholder = if (files.isNotEmpty()) "Add a note, or just send" else if (turns.isEmpty()) "Type a question" else "Ask a follow-up", multiline = true, imeAction = ImeAction.Send, onSubmit = { send(q) },
         )
-        if (busy) RoundButton("ms:stop", "Stop", true) { job?.cancel() } else if (q.isNotBlank()) RoundButton("arrowRight", "Send", canSend) { send(q) }
+        if (busy) RoundButton("ms:stop", "Stop", true) { job?.cancel() } else if (q.isNotBlank() || files.isNotEmpty()) RoundButton("arrowRight", "Send", canSend) { send(q) }
       }
       // The small orb. On an empty chat the big one is the mic, so this one steps aside.
       if (turns.isNotEmpty()) Box(Modifier.pressable(0.92f, "light", label = "Talk") { talk() }.size(48.dp), Alignment.Center) {
@@ -458,7 +560,7 @@ private fun Welcome(height: androidx.compose.ui.unit.Dp, small: Boolean, onTalk:
       Row(Modifier.fillMaxWidth().padding(top = 4.dp), Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
         Icon("lock", 12, theme.fgSubtle)
         Text(
-          if (useAi.getState().transactions) "Your AI gets totals, names, balances and matching entries. Never bank SMS." else "Your AI gets totals, names and balances. Not single entries or bank SMS.",
+          if (useAi.getState().transactions) "Your AI gets totals, names, balances, matching entries and files you add. Never bank SMS." else "Your AI gets totals, names, balances and files you add. Not single entries or bank SMS.",
           variant = Variant.Caption, tone = Tone.Subtle, align = TextAlign.Center,
         )
       }
@@ -470,11 +572,26 @@ private fun Welcome(height: androidx.compose.ui.unit.Dp, small: Boolean, onTalk:
 private fun bubbleMax(share: Float) = ((LocalConfiguration.current.screenWidthDp - 32) * share).dp
 
 @Composable
-private fun UserBubble(text: String) {
+private fun FileChip(name: String, picture: Boolean, color: Color, onRemove: (() -> Unit)? = null) = Row(
+  Modifier.background(color.copy(alpha = 0.1f), RoundedCornerShape(12.dp)).padding(start = 10.dp, end = if (onRemove != null) 2.dp else 10.dp, top = 2.dp, bottom = 2.dp).heightIn(min = 32.dp),
+  Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+) {
+  Icon(if (picture) "image" else "ms:description", 16, color)
+  Text(name, Modifier.widthIn(max = 180.dp), Variant.Small, color = color, maxLines = 1)
+  if (onRemove != null) Box(Modifier.pressable(0.9f, label = "Remove $name", onPress = onRemove).size(36.dp), Alignment.Center) { Icon("close", 14, color) }
+}
+
+private val PICTURE = Regex("\\.(?:jpe?g|png|webp|heic)$|^Photo$", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun UserBubble(text: String, files: List<String>) {
   Row(Modifier.fillMaxWidth(), Arrangement.End) {
     Entering(Modifier.widthIn(max = bubbleMax(0.85f)), ms = FAST) {
       Box(Modifier.background(theme.primary, RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
-        SelectionContainer { Text(text, color = theme.onPrimary) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          for (f in files) FileChip(f, PICTURE.containsMatchIn(f), theme.onPrimary)
+          SelectionContainer { Text(text, color = theme.onPrimary) }
+        }
       }
     }
   }

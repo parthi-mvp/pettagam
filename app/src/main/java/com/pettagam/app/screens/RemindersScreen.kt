@@ -40,8 +40,8 @@ private val HOURS = listOf(Choice("8", "8 AM"), Choice("9", "9 AM"), Choice("13"
 @Composable
 fun RemindersScreen(p: Params) {
   val prefs = useReminderPrefs
-  val dues = useLiveQuery(listOf("accounts", "transactions", "investments", "investment_entries")) { d -> collectDues(d) }.data
-  val upcoming = (dues ?: emptyList()).filter { prefs.bills || it.verb == "due" }.sortedBy { it.date }.take(12)
+  val dues = useLiveQuery(listOf("accounts", "transactions", "investments", "investment_entries", "vehicles")) { d -> collectDues(d) }.data
+  val upcoming = (dues ?: emptyList()).filter { prefs.bills || it.verb == "due" || it.leads != null }.sortedBy { it.date }.take(12)
 
   fun toggle(on: Boolean) {
     App.scope.launch {
@@ -67,7 +67,7 @@ fun RemindersScreen(p: Params) {
     FormSection(card = true) {
       SwitchRow(
         "Remind me before bills are due", prefs.enabled, ::toggle,
-        description = "Card bills, loan EMIs, SIPs, premiums, chit installments and maturing deposits, as a notification on this phone. Works offline.",
+        description = "Card bills, loan EMIs, SIPs, premiums, chit installments, maturing deposits and your vehicles’ papers, as a notification on this phone. Works offline.",
       )
     }
 
@@ -94,8 +94,8 @@ fun RemindersScreen(p: Params) {
               if (i > 0) Divider()
               ListRow(
                 d.label,
-                icon = if (d.verb == "due") "calendar" else "repeat",
-                subtitle = "${if (d.verb == "due") "Due" else "Expected"} ${dateLabel(d.date)}",
+                icon = if (d.verb == "due" || d.leads != null) "calendar" else "repeat",
+                subtitle = "${if (d.verb == "due" || d.verb == "is due") "Due" else if (d.verb == "expires") "Expires" else "Expected"} ${dateLabel(d.date)}",
                 right = d.amount?.takeIf { it != 0.0 }?.let { money(it) },
                 onPress = { router.push(d.url) },
               )

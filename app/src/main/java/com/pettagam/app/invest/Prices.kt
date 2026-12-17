@@ -27,13 +27,15 @@ import java.util.concurrent.TimeUnit
  * never amounts or holdings.
  *  - Mutual funds: mfapi.in, a free JSON view of AMFI's official daily NAV (end of day).
  *  - Crypto: CoinGecko's public API, in rupees.
- * Stocks and gold have no free official source, so their price is entered by hand.
+ *  - NPS: npsnav.in, a free JSON view of the daily NAVs.
+ *  - Zerodha holdings: the person's own Kite sign-in (Kite.kt).
+ * Other stocks and gold have no free official source, so their price is entered by hand.
  */
 
 /** Look again at most this often (NAV changes once a day; crypto more often, but this isn't a trading app). */
 private const val EVERY_MS = 30 * 60_000L
 
-private val http = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+internal val http = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
 private suspend fun getJson(url: String): Any = withContext(Dispatchers.IO) {
   http.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { res ->
@@ -47,6 +49,32 @@ data class FundMatch(val code: Int, val name: String)
 suspend fun searchFunds(q: String): List<FundMatch> {
   val a = getJson("https://api.mfapi.in/mf/search?q=${Uri.encode(q)}") as JSONArray
   return (0 until minOf(a.length(), 30)).map { a.getJSONObject(it).let { x -> FundMatch(x.getInt("schemeCode"), x.getString("schemeName")) } }
+}
+
+data class NpsMatch(val code: String, val name: String)
+
+private val NPS_WORDS = Regex("[^a-z0-9]+")
+
+/** Every word typed must start a word of the scheme's name; one letter ("E", "I") must be the whole word. */
+internal fun npsMatches(q: String, name: String): Boolean {
+  val words = name.lowercase().split(NPS_WORDS)
+  return q.lowercase().split(NPS_WORDS).filter { it.isNotEmpty() }.all { w -> words.any { if (w.length < 3) it == w else it.startsWith(w) } }
+}
+
+private val NPS_PADDING = Regex("""^NPS TRUST\s*-?\s*A/C\s*-?\s*|\b(?:PENSION FUNDS?|MANAGEMENT|PRIVATE|LIMITED|LTD|COMPANY)\b\.?""", RegexOption.IGNORE_CASE)
+
+/** "NPS TRUST- A/C HDFC PENSION FUND MANAGEMENT LIMITED SCHEME E - TIER I POP" → "HDFC SCHEME E - TIER I POP": what tells schemes apart, up front. */
+internal fun npsName(s: String) = s.replace(NPS_PADDING, " ").replace(Regex("\\s+"), " ").trim()
+
+suspend fun searchNps(q: String): List<NpsMatch> {
+  val a = (getJson("https://npsnav.in/api/schemes") as JSONObject).getJSONArray("data") // the whole list: nothing typed is sent
+  return (0 until a.length()).map { a.getJSONArray(it).let { s -> NpsMatch(s.getString(0), npsName(s.getString(1))) } }.filter { npsMatches(q, it.name) }.take(30)
+}
+
+private suspend fun npsNav(code: String): Nav? {
+  val r = getJson("https://npsnav.in/api/detailed/${Uri.encode(code)}") as JSONObject
+  val price = r.optString("NAV").toDoubleOrNull() ?: return null
+  return if (price > 0) Nav(price, navDate(r.getString("Last Updated"))) else null
 }
 
 data class CoinMatch(val id: String, val name: String, val symbol: String)
@@ -82,12 +110,16 @@ private fun details(inv: Investment) = runCatching { JSONObject(inv.details ?: "
 
 /** PriceLink.mfScheme, when set (a number in the JSON). */
 private fun mfScheme(d: JSONObject) = d.optLong("mfScheme", 0L).takeIf { it != 0L }
+private fun npsScheme(d: JSONObject) = d.optString("npsScheme", "").ifEmpty { null }
 private fun coinId(d: JSONObject) = d.optString("coinId", "").ifEmpty { null }
 
-/** Whether this investment's price can be looked up. */
-fun hasLivePrice(inv: Investment) = details(inv).let { mfScheme(it) != null || coinId(it) != null }
+/** Its price comes from Kite, which needs a sign-in. */
+fun pricedByKite(inv: Investment) = details(inv).let { it.has("kite") && mfScheme(it) == null }
 
-private suspend fun setPrice(db: Db, inv: Investment, price: Double, at: Long) {
+/** Whether this investment's price can be looked up. */
+fun hasLivePrice(inv: Investment) = details(inv).let { mfScheme(it) != null || coinId(it) != null || npsScheme(it) != null || it.has("kite") }
+
+internal suspend fun setPrice(db: Db, inv: Investment, price: Double, at: Long) {
   val link = details(inv)
   if (link.has("livePrice") && link.optDouble("livePrice") == price && link.has("livePriceAt") && link.optLong("livePriceAt") == at) return
   save(db, inv.copy(details = link.put("livePrice", price).put("livePriceAt", at).toString()), silent = true)
@@ -97,7 +129,7 @@ private suspend fun setPrice(db: Db, inv: Investment, price: Double, at: Long) {
 private var running: Deferred<Int>? = null
 
 /**
- * Fetch prices for every linked fund and coin and revalue them. At most every 30 minutes unless
+ * Fetch prices for every linked fund and coin, and Kite's holdings, and revalue them. At most every 30 minutes unless
  * `force`; offline or a failed lookup leaves the last price in place. Returns how many were updated.
  */
 suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
@@ -115,6 +147,14 @@ suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
             n++
           }
         }
+        for (inv in all) {
+          val code = npsScheme(details(inv)) ?: continue
+          val nav = try { npsNav(code) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+          if (nav != null) {
+            setPrice(db, inv, nav.price, nav.at)
+            n++
+          }
+        }
         val coins = all.filter { coinId(details(it)) != null }
         val prices = try { coinPrices(coins.map { coinId(details(it))!! }.distinct()) } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
         for (inv in coins) {
@@ -124,6 +164,7 @@ suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
             n++
           }
         }
+        n += try { syncKite(db) ?: 0 } catch (e: CancellationException) { throw e } catch (e: Exception) { 0 }
         setSetting(db, "prices_at", System.currentTimeMillis().toString())
         n
       } finally {

@@ -13,13 +13,15 @@ data class Due(
   val key: String,
   /** "HDFC Millennia bill", "Home loan EMI", "Netflix". */
   val label: String,
-  /** "due" = must be paid; "expected" = a recurring charge that usually comes; "matures" = a deposit ends. */
+  /** "due" = must be paid; "expected" = a recurring charge that usually comes; "matures" = a deposit ends; "arrives" = money an investment pays you. */
   val verb: String,
   val amount: Double?,
   /** Local midnight of the day. */
   val date: Long,
   /** Screen to open when the reminder is tapped. */
   val url: String,
+  /** Days before to remind, when it has its own (a vehicle's papers) rather than the one set for bills. */
+  val leads: List<Int>? = null,
 )
 
 data class ReminderPrefs(val enabled: Boolean, val daysBefore: Int, val hour: Int, val bills: Boolean)
@@ -43,9 +45,9 @@ fun planReminders(dues: List<Due>, prefs: ReminderPrefs, now: Long = System.curr
   if (!prefs.enabled) return emptyList()
   val out = mutableListOf<Planned>()
   for (d in dues) {
-    if (d.verb == "expected" && !prefs.bills) continue
+    if ((d.verb == "expected" || d.verb == "arrives") && !prefs.bills) continue
     // A maturity gets a week's notice (time to decide: renew, or move the money) and one on the day.
-    val leads = if (d.verb == "matures") listOf(7, 0) else if (d.verb == "due") listOf(prefs.daysBefore, 0).distinct() else listOf(prefs.daysBefore)
+    val leads = d.leads ?: if (d.verb == "matures") listOf(7, 0) else if (d.verb == "due") listOf(prefs.daysBefore, 0).distinct() else if (d.verb == "arrives") listOf(0) else listOf(prefs.daysBefore)
     for (lead in leads) {
       val day = calendarOf(d.date - lead * DAY)
       val at = localTime(day.get(Calendar.YEAR), day.get(Calendar.MONTH), day.get(Calendar.DAY_OF_MONTH), prefs.hour)
@@ -57,7 +59,7 @@ fun planReminders(dues: List<Due>, prefs: ReminderPrefs, now: Long = System.curr
         title = "${d.label} ${d.verb} ${whenWord(lead)}",
         body = listOfNotNull(
           if (d.verb == "matures" && amount != null) "≈ $amount" else amount,
-          if (d.verb == "due") "pay by ${dayLabel(d.date)}" else if (d.verb == "matures") "on ${dayLabel(d.date)}" else "around ${dayLabel(d.date)}",
+          if (d.verb == "due") "pay by ${dayLabel(d.date)}" else if (d.verb == "matures" || d.leads != null) "on ${dayLabel(d.date)}" else "around ${dayLabel(d.date)}",
         ).joinToString(" · "),
         url = d.url,
       )

@@ -1,5 +1,15 @@
 package com.pettagam.app.screens
 
+import com.pettagam.app.lib.nextDue
+import com.pettagam.app.lib.puritiesOf
+import com.pettagam.app.lib.usualIncome
+import com.pettagam.app.lib.paysIncome
+import com.pettagam.app.lib.incomePrincipal
+import com.pettagam.app.lib.incomePlan
+import com.pettagam.app.lib.incomeOf
+import com.pettagam.app.lib.officialRate
+import com.pettagam.app.lib.rateBook
+import com.pettagam.app.lib.RateBook
 import com.pettagam.app.components.TypeRow
 import com.pettagam.app.components.TypePage
 import com.pettagam.app.components.TypeChoices
@@ -82,6 +92,12 @@ import com.pettagam.app.lib.fdAccruedValue
 import com.pettagam.app.lib.haptic
 import com.pettagam.app.lib.hasPayoutMode
 import com.pettagam.app.lib.hasPurity
+import com.pettagam.app.lib.detailLabels
+import com.pettagam.app.lib.infoJson
+import com.pettagam.app.lib.infoOf
+import com.pettagam.app.ai.paymentsOf
+import com.pettagam.app.ai.saveOpening
+import org.json.JSONArray
 import com.pettagam.app.lib.isFdLike
 import com.pettagam.app.lib.money
 import com.pettagam.app.lib.parseDate
@@ -126,11 +142,11 @@ private fun Double?.truthy() = this != null && this != 0.0
 /** JS String(n). */
 private fun str(n: Double) = java.math.BigDecimal.valueOf(n).stripTrailingZeros().toPlainString()
 private fun jsRound(n: Double) = floor(n + 0.5).roundToLong()
-private fun hasLink(l: Details) = (l.mfScheme ?: 0) != 0 || !l.coinId.isNullOrEmpty()
+private fun hasLink(l: Details) = (l.mfScheme ?: 0) != 0 || !l.coinId.isNullOrEmpty() || !l.npsScheme.isNullOrEmpty()
 
 private fun sameLink(inv: Investment?, l: Details): Boolean {
   val o = if (inv != null) parseDetails(inv) else Details()
-  return inv != null && o.mfScheme == l.mfScheme && o.coinId == l.coinId
+  return inv != null && o.mfScheme == l.mfScheme && o.coinId == l.coinId && o.npsScheme == l.npsScheme
 }
 
 @Composable
@@ -162,6 +178,17 @@ fun InvestmentFormScreen(p: Params) {
   var planAmount by rememberSaveable { mutableStateOf(p["planAmount"]?.ifEmpty { null } ?: "") }
   var planEvery by rememberSaveable { mutableStateOf(p["planEvery"]?.ifEmpty { null } ?: "1") }
   var planNext by rememberSaveable { mutableStateOf(p["planNext"]?.ifEmpty { null } ?: "") }
+  var incomeAmount by rememberSaveable { mutableStateOf(p["incomeAmount"] ?: "") }
+  var incomeEvery by rememberSaveable { mutableStateOf(p["incomeEvery"] ?: "") }
+  var incomeNext by rememberSaveable { mutableStateOf(p["incomeNext"] ?: "") }
+  var rateFrom by rememberSaveable { mutableStateOf("") }
+  var planLast by rememberSaveable { mutableStateOf(p["planLast"] ?: "") }
+  var maturityAmount by rememberSaveable { mutableStateOf(p["maturityAmount"] ?: "") }
+  var infoText by rememberSaveable { mutableStateOf(p["info"]?.ifEmpty { null } ?: "[]") }
+  val info = remember(infoText) { infoOf(JSONArray(infoText)) }
+  // From a document (the assistant): they're saved one by one, as long as the total isn't typed over.
+  val payments = remember { runCatching { paymentsOf(JSONArray(p["payments"])) }.getOrDefault(emptyList()) }
+  val payouts = remember { runCatching { paymentsOf(JSONArray(p["payouts"])) }.getOrDefault(emptyList()) }
   var purity by rememberSaveable { mutableStateOf(p["purity"]?.ifEmpty { null }) }
   var taxSaver by rememberSaveable { mutableStateOf(p["taxSaver"] == "1") }
   var paidFrom by rememberSaveable { mutableStateOf(!p["accountId"].isNullOrEmpty()) }
@@ -201,6 +228,17 @@ fun InvestmentFormScreen(p: Params) {
     planAmount = if (sch != null) str(sch.amount) else ""
     planEvery = (sch?.every ?: 1).toString()
     planNext = if (sch != null) toInputDate(sch.next) else ""
+    planLast = toInputDate(sch?.last)
+    rateFrom = toInputDate(d.rateFrom)
+    d.income?.let { inc ->
+      // Left blank when it's just the usual amount, so it follows a changed rate.
+      val usual = usualIncome(i.type, incomePrincipal(i.investedAmount, i.quantity, d.info), i.interestRate, inc.every)
+      incomeAmount = if (usual != null && abs(usual - inc.amount) < 1) "" else str(inc.amount)
+      incomeEvery = inc.every.toString()
+      incomeNext = toInputDate(inc.next)
+    }
+    maturityAmount = d.maturityAmount?.let(::str) ?: ""
+    infoText = infoJson(d.info).toString()
     purity = d.purity
     taxSaver = d.taxSaver == true
     loaded = true
@@ -222,11 +260,22 @@ fun InvestmentFormScreen(p: Params) {
   val plan = scheduleOf(type)
   val saver = taxSaverOf(type)
 
+  // What it pays out regularly: as typed, and the rest worked out from the rate and the start date.
+  val incomeKind = incomeOf(type)?.takeIf { paysIncome(type, payout) }
+  val income = if (incomeKind == null) null else incomePlan(
+    type, payout, incomePrincipal(ex?.investedAmount ?: num(invested) ?: 0.0, ex?.quantity ?: num(quantity), info), num(rate)?.takeIf { it.isFinite() }, startMs, maturityMs, now,
+    num(incomeAmount)?.takeIf { it.isFinite() }, incomeEvery.toIntOrNull()?.takeIf { it in incomeKind.every }, parseDate(incomeNext),
+  )
+
   fun onSave() {
     if (saving) return
     val planNextMs = if (planNext.isNotEmpty()) parseDate(planNext) else null
     val pa = num(planAmount)
     if (plan != null && pa != null && !(pa > 0 && planNextMs != null && planNextMs != 0L)) return toast.error("Enter the ${plan.label.lowercase()} amount and its next date")
+    val planLastMs = parseDate(planLast)
+    if (plan != null && pa != null && planLastMs != null && planLastMs < planNextMs!!) return toast.error("The last ${plan.label.lowercase()} can’t be before the next one")
+    val pays = num(maturityAmount)
+    if (pays != null && !(pays > 0 && pays < 1e12)) return toast.error("Enter the maturity amount as a plain number")
     if (ex == null && paidFrom && accountId == null) return toast.error("Pick the account you paid from")
     val inv = num(invested) ?: 0.0
     val cur = num(current) ?: fdSuggestion ?: inv
@@ -256,12 +305,19 @@ fun InvestmentFormScreen(p: Params) {
         } else {
           mfScheme = null
           coinId = null
-          livePrice = null
-          livePriceAt = null
+          npsScheme = null
+          if (!json.has("kite")) { // a Kite holding's price comes with its units, not from a link
+            livePrice = null
+            livePriceAt = null
+          }
         }
         this.payout = if (hasPayoutMode(type)) payout else null
-        schedule = if (plan != null && pa.truthy() && planNextMs != null && planNextMs != 0L) Schedule(pa!!, planEvery.toInt(), planNextMs) else null
-        this.purity = if (hasPurity(type)) purity else null
+        schedule = if (plan != null && pa.truthy() && planNextMs != null && planNextMs != 0L) Schedule(pa!!, planEvery.toInt(), planNextMs, planLastMs) else null
+        this.income = income
+        this.rateFrom = if (officialRate(type) != null && num(rate) != null && num(rate) != officialRate(type)) parseDate(rateFrom) else null
+        this.maturityAmount = if (usesMaturity(type)) pays else null
+        this.info = info
+        this.purity = purity.takeIf { it in puritiesOf(type) && hasPurity(type) }
         this.taxSaver = if (saver != null) taxSaver else null
       }
     }
@@ -293,7 +349,8 @@ fun InvestmentFormScreen(p: Params) {
       // asked) in the account it was paid from. A different value today becomes a value update.
       val created = if (ex != null) null else getInvestment(db, newId)
       if (created != null && inv > 0) {
-        saveEntry(
+        if (payments.isNotEmpty() && abs(payments.sumOf { it.amount } - inv) < 0.01) saveOpening(db, created, payments, payments[0], if (paidFrom) accountId else null, payouts)
+        else saveEntry(
           db, created,
           EntryInput(
             kind = defaultInflowKind(type),
@@ -326,12 +383,13 @@ fun InvestmentFormScreen(p: Params) {
       Text(if (type == "chit") "Paid so far" else if (ex != null) "Put in" else "Amount", variant = Variant.Eyebrow)
       BigAmount(invested, { invested = it }, "Amount invested in rupees", enabled = ex == null)
       if (ex != null) Text("Updated from the entries on the investment screen", variant = Variant.Small)
+      else if (payments.size > 1) Text(if (abs(payments.sumOf { it.amount } - (num(invested) ?: 0.0)) < 0.01) "Saved as ${payments.size} payments, each on its own date" + (if (payouts.isEmpty()) "" else ", and ${payouts.size} payout${if (payouts.size == 1) "" else "s"}") else "Saved as one payment, because the amount was changed", variant = Variant.Small)
     }
 
     Preview(
       type, num(invested) ?: 0.0, num(rate), num(quantity), startMs?.takeIf { it != 0L } ?: now, maturityMs?.takeIf { it != 0L }, payout,
-      schedule = num(planAmount)?.takeIf { it > 0 }?.let { a -> parseDate(planNext)?.let { Schedule(a, planEvery.toIntOrNull() ?: 1, it) } },
-      today = fdSuggestion?.toDouble(), months = num(months)?.toInt(), installment = num(installment) ?: defaultInstallment?.toDouble(), now = now,
+      schedule = num(planAmount)?.takeIf { it > 0 }?.let { a -> parseDate(planNext)?.let { Schedule(a, planEvery.toIntOrNull() ?: 1, it, parseDate(planLast)) } },
+      today = fdSuggestion?.toDouble(), months = num(months)?.toInt(), book = rateBook(type, num(rate), parseDate(rateFrom)), installment = num(installment) ?: defaultInstallment?.toDouble(), now = now,
     )
 
     if (ex == null && type != "chit") FormPanel(note = if (paidFrom) "Recorded in that account too, so its balance is right. Not counted as spending." else null) {
@@ -400,7 +458,12 @@ fun InvestmentFormScreen(p: Params) {
         if (usesGrams(type)) "Weight" else "Units / shares", quantity, { quantity = it }, number = true, suffix = if (usesGrams(type)) "g" else null, placeholder = "0", enabled = ex == null,
       )
       if (usesUnits(type) && (usesRate(type) || typesValue)) RowDivider()
-      if (usesRate(type)) FormRow("Interest a year", rate, { rate = it }, number = true, suffix = "%", placeholder = "7.1")
+      val officialNow = officialRate(type)
+      if (usesRate(type)) FormRow("Interest a year", rate, { rate = it }, number = true, suffix = "%", placeholder = officialNow?.let(::str) ?: "7.1", hint = if (officialNow != null) "The official rate of every past year is built in. Type one only if yours differs." else null)
+      if (officialNow != null && num(rate) != null && num(rate) != officialNow) {
+        RowDivider()
+        DateRow("This rate since", rateFrom, { rateFrom = it }, hint = "Leave empty if it was always this")
+      }
       if (usesRate(type) && typesValue) RowDivider()
       if (typesValue) FormRow("Value today", current, { current = it }, money = true, placeholder = "Same as invested")
     }
@@ -409,9 +472,21 @@ fun InvestmentFormScreen(p: Params) {
       Chips(PAYOUTS, payout, { payout = it })
       Text(
         if (payout == "cumulative") "Interest is added to the deposit and compounds until maturity."
-        else "Interest goes to your bank; the deposit stays at what you put in. Record payouts as Interest entries.",
+        else "Interest goes to your bank; the deposit stays at what you put in.",
         variant = Variant.Caption,
       )
+    }
+
+    if (incomeKind != null) FormPanel(
+      "${incomeKind.label} it pays you",
+      if (income != null) "${money(income.amount, income.amount % 1 != 0.0)} ${EVERY_LABEL[income.every]?.lowercase()}, next on ${dateLabel(nextDue(income, now) ?: income.next)}. You’ll get a reminder, and can add each one with a tap when it comes."
+      else if (usesRate(type)) "Enter the amount and interest rate to work it out, or type what you get." else "Enter what you get and when, for reminders.",
+    ) {
+      val usual = usualIncome(type, incomePrincipal(ex?.investedAmount ?: num(invested) ?: 0.0, ex?.quantity ?: num(quantity), info), num(rate), income?.every ?: incomeEvery.toIntOrNull() ?: incomeKind.every[0])
+      FormRow("Amount each time", incomeAmount, { incomeAmount = it }, money = true, placeholder = usual?.let(::str) ?: "Optional")
+      RowDivider()
+      DateRow("Next one", incomeNext, { incomeNext = it }, hint = if (incomeNext.isEmpty() && income != null) dateLabel(income.next) else null)
+      if (incomeKind.every.size > 1 && !hasPayoutMode(type)) Chips(incomeKind.every.sorted().map { Choice(it.toString(), EVERY_LABEL[it] ?: "") }, incomeEvery.ifEmpty { incomeKind.every[0].toString() }, { incomeEvery = it }, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
     }
 
     if (plan != null) FormPanel(
@@ -420,16 +495,20 @@ fun InvestmentFormScreen(p: Params) {
       FormRow("Amount", planAmount, { planAmount = it }, money = true)
       RowDivider()
       DateRow("Next due", planNext, { planNext = it })
+      RowDivider()
+      DateRow("Last due (if it ends)", planLast, { planLast = it })
       if (plan.every.size > 1) Chips(plan.every.map { Choice(it.toString(), EVERY_LABEL[it] ?: "") }, planEvery, { planEvery = it }, Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
     }
 
-    if (hasPurity(type)) FormSection("Purity") { Chips(listOf("24K", "22K", "18K").map { Choice(it, it) }, purity, { purity = it }) }
+    if (hasPurity(type)) FormSection("Purity") { Chips(puritiesOf(type).map { Choice(it, it) }, purity, { purity = it }) }
 
     FormPanel("Dates") {
       DateRow("Start", start, { start = it })
       if (usesMaturity(type) && type != "chit") {
         RowDivider()
         DateRow("Matures on", maturity, { maturity = it })
+        RowDivider()
+        FormRow("Pays at maturity", maturityAmount, { maturityAmount = it }, money = true, placeholder = "If the papers say")
       }
       if (saver != null) {
         RowDivider()
@@ -437,7 +516,19 @@ fun InvestmentFormScreen(p: Params) {
       }
     }
 
-    FormSection { Field("Notes", notes, { notes = it }, multiline = true, placeholder = "Folio no., nominee, anything to remember") }
+    // The usual ones for this type, then whatever else its papers had.
+    val labels = (detailLabels(type) + info.map { it.first }).distinctBy { it.lowercase() }
+    if (labels.isNotEmpty()) FormPanel("Key details") {
+      labels.forEachIndexed { i, label ->
+        if (i > 0) RowDivider()
+        FormRow(label, info.find { it.first.equals(label, true) }?.second ?: "", { v ->
+          val rest = info.filterNot { it.first.equals(label, true) }
+          infoText = infoJson(labels.mapNotNull { l -> if (l == label) l to v else rest.find { it.first.equals(l, true) } }).toString()
+        })
+      }
+    }
+
+    FormSection { Field("Notes", notes, { notes = it }, multiline = true, placeholder = "Nominee, anything to remember") }
   }
 }
 
@@ -462,13 +553,13 @@ fun InvestmentTypeScreen(@Suppress("UNUSED_PARAMETER") p: Params) = TypePage(CHO
  */
 @Composable
 private fun Preview(
-  type: String, amount: Double, rate: Double?, units: Double?, start: Long, maturity: Long?, payout: String, schedule: Schedule?, today: Double?, months: Int?, installment: Double?, now: Long,
+  type: String, amount: Double, rate: Double?, units: Double?, start: Long, maturity: Long?, payout: String, schedule: Schedule?, today: Double?, months: Int?, book: RateBook?, installment: Double?, now: Long,
 ) {
   val comp = remember(type, payout) { compoundingFor(Investment(type = type, name = "", details = Details().apply { this.payout = payout }.toString())) }
-  val grows = rate != null && rate > 0 && maturity != null && maturity > start && comp != null
+  val grows = (book != null || (rate != null && rate > 0)) && maturity != null && maturity > start && comp != null
   val end = if (grows && comp != "none" && (amount > 0 || schedule != null)) maturityValue(
-    if (amount > 0) listOf(Flow(defaultInflowKind(type), start, amount)) else emptyList(), rate!!, comp!!, maturity!!,
-    if (schedule != null) dueDates(schedule, maxOf(now, start), maturity - 1).map { CashFlow(schedule.amount, it) } else emptyList(),
+    if (amount > 0) listOf(Flow(defaultInflowKind(type), start, amount)) else emptyList(), rate ?: 0.0, comp!!, maturity!!,
+    if (schedule != null) dueDates(schedule, maxOf(now, start), maturity - 1).map { CashFlow(schedule.amount, it) } else emptyList(), book,
   ) else null
   val putIn = amount + if (schedule != null && maturity != null) dueDates(schedule, maxOf(now, start), maturity - 1).size * schedule.amount else 0.0
   val perYear = when (payout) { "monthly" -> 12; "quarterly" -> 4; "yearly" -> 1; else -> 0 }
@@ -500,7 +591,7 @@ private fun Preview(
       }
     }
     comp != null && comp != "none" && usesMaturity(type) && amount > 0 -> Text(
-      if (rate == null) "Add the interest rate${if (maturity == null) " and maturity date" else ""} to see what it grows to." else "Add the maturity date to see what it grows to.", variant = Variant.Small,
+      if (rate == null && book == null) "Add the interest rate${if (maturity == null) " and maturity date" else ""} to see what it grows to." else "Add the maturity date to see what it grows to.", variant = Variant.Small,
     )
   }
 }

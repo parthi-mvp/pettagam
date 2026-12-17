@@ -11,7 +11,12 @@ import java.io.File
 data class AnswerCard(val kind: String, val title: String, val data: JSONObject)
 
 /** role: "user" | "assistant". An assistant turn may carry cards, a report, entries to save, and questions to ask next. */
-data class ChatTurn(val role: String, val text: String, val report: Report? = null, val cards: List<AnswerCard> = emptyList(), val next: List<String> = emptyList(), val drafts: List<EntryDraft> = emptyList())
+data class ChatTurn(val role: String, val text: String, val report: Report? = null, val cards: List<AnswerCard> = emptyList(), val next: List<String> = emptyList(), val drafts: List<EntryDraft> = emptyList(),
+  /** A question's files: their names are kept with the chat, the files themselves only until it's closed. */
+  val files: List<String> = emptyList(), val attached: List<Attachment> = emptyList(),
+  /** The files are a statement: offer the statement reader, which adds the account and every payment. */
+  val statement: Boolean = false,
+)
 data class Chat(val id: String, val title: String, val updatedAt: Long, val turns: List<ChatTurn>)
 
 /** Chats with the assistant: one private file each, on this phone only (never in a backup or Drive). */
@@ -30,7 +35,7 @@ object ChatStore {
     dir.mkdirs()
     val j = JSONObject().put("id", c.id).put("title", c.title).put("updatedAt", c.updatedAt).put(
       "turns", JSONArray(c.turns.map { JSONObject().put("role", it.role).put("text", it.text).putOpt("report", it.report?.toJson())
-        .put("cards", JSONArray(it.cards.map { c -> JSONObject().put("kind", c.kind).put("title", c.title).put("data", c.data) })).put("next", JSONArray(it.next)).put("drafts", JSONArray(it.drafts.map { d -> d.toJson() })) }),
+        .put("cards", JSONArray(it.cards.map { c -> JSONObject().put("kind", c.kind).put("title", c.title).put("data", c.data) })).put("next", JSONArray(it.next)).put("drafts", JSONArray(it.drafts.map { d -> d.toJson() })).put("files", JSONArray(it.files)).put("statement", it.statement) }),
     )
     // Write beside, then swap: a crash midway never leaves half a chat.
     val tmp = File(dir, "${c.id}.tmp")
@@ -48,6 +53,7 @@ object ChatStore {
       ChatTurn(
         t.optString("role"), t.optString("text"), t.optJSONObject("report")?.let(::reportOf),
         t.optJSONArray("cards").mapObjects { c -> AnswerCard(c.optString("kind"), c.optString("title"), c.optJSONObject("data") ?: JSONObject()) }, t.optJSONArray("next").strings(), t.optJSONArray("drafts").mapObjects(::draftOf),
+        t.optJSONArray("files").strings(), statement = t.optBoolean("statement"),
       )
     })
   }.getOrNull()

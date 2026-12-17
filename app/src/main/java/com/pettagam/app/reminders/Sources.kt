@@ -1,5 +1,6 @@
 package com.pettagam.app.reminders
 
+import com.pettagam.app.lib.incomeOf
 import com.pettagam.app.db.Db
 import com.pettagam.app.db.accountBalances
 import com.pettagam.app.db.dbl
@@ -7,10 +8,15 @@ import com.pettagam.app.db.getSetting
 import com.pettagam.app.db.isCardLike
 import com.pettagam.app.db.listAccounts
 import com.pettagam.app.db.listInvestments
+import com.pettagam.app.db.listVehicles
 import com.pettagam.app.db.setSetting
 import com.pettagam.app.db.str
 import com.pettagam.app.lib.calendarOf
+import com.pettagam.app.lib.Paper
+import com.pettagam.app.lib.SOON_DAYS
+import com.pettagam.app.lib.daysTo
 import com.pettagam.app.lib.localTime
+import com.pettagam.app.lib.papersOf
 import com.pettagam.app.lib.money
 import com.pettagam.app.lib.nextDue
 import com.pettagam.app.lib.nextMonthDay
@@ -49,7 +55,7 @@ suspend fun visibleRecurring(db: Db, now: Long = System.currentTimeMillis()): Li
   return all.filter { it.merchant.lowercase() !in hidden }
 }
 
-/** Everything with a date coming up: card bills, EMIs, chit installments and expected recurring charges. */
+/** Everything with a date coming up: card bills, EMIs, chit installments, a vehicle's papers and expected recurring charges. */
 suspend fun collectDues(db: Db, now: Long = System.currentTimeMillis()): List<Due> {
   val accounts = listAccounts(db)
   val balances = accountBalances(db)
@@ -85,16 +91,26 @@ suspend fun collectDues(db: Db, now: Long = System.currentTimeMillis()): List<Du
     val kind = scheduleOf(inv.type)
     val maturity = inv.maturityDate?.takeIf { it != 0L }
     if (schedule != null && kind != null && (maturity == null || maturity >= now)) {
-      dues += Due("plan-${inv.id}", "${inv.name} ${kind.label.lowercase()}", "due", schedule.amount, nextDue(schedule, now), url)
+      nextDue(schedule, now)?.let { dues += Due("plan-${inv.id}", "${inv.name} ${kind.label.lowercase()}", "due", schedule.amount, it, url) }
     }
+    parseDetails(inv).income?.let { plan -> nextDue(plan, now)?.let { dues += Due("inc-${inv.id}", "${inv.name} ${incomeOf(inv.type)?.label?.lowercase() ?: "income"}", "arrives", plan.amount, it, url) } }
     if (maturity != null && maturity >= midnight(now)) {
-      dues += Due("mat-${inv.id}", inv.name, "matures", inv.currentValue.takeIf { it != 0.0 }, midnight(maturity), url)
+      dues += Due("mat-${inv.id}", inv.name, "matures", (parseDetails(inv).maturityAmount ?: inv.currentValue).takeIf { it != 0.0 }, midnight(maturity), url)
     }
     val min = yearlyMinimum(inv.type)
     if (min != null && (paidThisYear[inv.id] ?: 0.0) < min) {
       val fyEnd = localTime(calendarOf(fyStart).get(Calendar.YEAR) + 1, 2, 31)
       dues += Due("min-${inv.id}", "${inv.name}: ${money(min)} yearly minimum", "due", null, fyEnd, url)
     }
+  }
+
+  for (d in papersOf(listVehicles(db))) {
+    if (daysTo(d.date, now) < 0) continue
+    // "Swift insurance expires in 7 days", "Swift service is due today".
+    dues += Due(
+      "paper-${d.vehicle.id}-${d.paper.name}", "${d.vehicle.name} ${d.paper.label.let { if (it == "PUC" || it == "RC") it else it.lowercase() }}",
+      if (d.paper == Paper.Service) "is due" else "expires", null, d.date, "/vehicle?id=${d.vehicle.id}", leads = listOf(SOON_DAYS, 7, 0),
+    )
   }
 
   for (r in recurring) {

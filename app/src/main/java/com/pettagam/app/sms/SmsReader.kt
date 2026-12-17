@@ -55,6 +55,12 @@ suspend fun readInbox(sinceMs: Long, limit: Int = 500, untilMs: Long? = null): L
 }
 
 /**
+ * Notices of a card bill to come, from the month before a scan: one read before its day was over had to wait, and the
+ * scans since start after it. buildCandidates leaves out the ones that are paid or already here.
+ */
+suspend fun earlierNotices(from: Long): List<InboxSms> = if (from <= 0) emptyList() else readInbox(from - 30 * 86_400_000L, 5000, from).filter { autopayNotice(it.body) != null }
+
+/**
  * Ask for READ_SMS; `onResult(granted)`. Returns the function that asks. When Android says to explain
  * first, the Expo app's rationale is shown before the system prompt.
  */

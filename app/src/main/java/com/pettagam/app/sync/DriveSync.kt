@@ -174,6 +174,14 @@ suspend fun resetDriveBackup(db: Db) {
   syncNow(db)
 }
 
+/** Delete every Pettagam file in this Drive and stop backing up, so this phone doesn't write them again. */
+suspend fun deleteDriveBackup(db: Db) {
+  synchronized(lock) { running }?.join()
+  for (f in listFiles()) remove(f.id)
+  findByName(VAULT_FILE)?.let { remove(it.id) }
+  disconnectDrive(db)
+}
+
 /** Load the stored account, last backup time and pending count into the status (on start, after edits). */
 suspend fun refreshPending(db: Db) {
   val account = getSetting(db, "drive_account")

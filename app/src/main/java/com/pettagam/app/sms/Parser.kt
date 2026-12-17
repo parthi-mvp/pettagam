@@ -157,7 +157,7 @@ internal val SKIP = listOf(
   MANDATE_SET_UP,
 ).map { jsRegex(it, "i") }
 
-internal val DEBIT_WORDS = jsRegex("""\b(debited|debit(?:ed)? by|spent|withdrawn|withdrawal|paid|sent|purchase|charged|debit|txn of|used at|dr\b)""", "i")
+internal val DEBIT_WORDS = jsRegex("""\b(debited|deducted|debit(?:ed)? by|spent|withdrawn|withdrawal|paid|sent|purchase|charged|debit|txn of|used at|dr\b)""", "i")
 internal val CREDIT_WORDS = jsRegex("""\b(credited|received|deposited|refund(?:ed)?|reversed|credit(?:ed)? (?:to|in)|cr\b|payment of .* received)""", "i")
 
 private class Rule(val re: Regex, val name: String, val kind: String)
@@ -284,6 +284,12 @@ fun redactSms(body: String): String = body
 const val MAIL_ID = "gmail:"
 val RawSms.isMail get() = id?.startsWith(MAIL_ID) == true
 
+/** A line of a bank statement, going through the same import. */
+const val STATEMENT_ID = "statement:"
+
+/** Saved as the entry's source. */
+val RawSms.source get() = if (isMail) "email" else if (id?.startsWith(STATEMENT_ID) == true) "statement" else "sms"
+
 /** An email's own id identifies it, whatever part of its text the rules end up using. */
 fun smsHash(sms: RawSms) = if (sms.isMail) hashString(sms.id!!) else hashString("${sms.address}|${sms.date}|${jsTrim(collapse(sms.body))}")
 
@@ -314,6 +320,7 @@ fun parseSms(sms: RawSms): ParsedSms? {
     d != null && c != null -> if (d.range.first <= c.range.first) "expense" else "income"
     d != null -> "expense"
     c != null -> "income"
+    isMandateDone(body) -> "expense" // "AutoPay (E-mandate) Success! For … Txn Amt:INR…"
     else -> return null
   }
 

@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.pettagam.app.lib.money
 import com.pettagam.app.lib.moneyExact
 import com.pettagam.app.theme.hex
+import com.pettagam.app.reports.CategorySlice
 import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.IconTile
 import com.pettagam.app.ui.Text
@@ -234,6 +235,14 @@ private fun LegendSwatch(color: Color, label: String, light: Boolean = false) {
 /** One row of [RankedShares]. color: "#hex". */
 data class RankedShareItem(val key: String, val name: String, val color: String, val icon: String, val total: Double)
 
+/** The five biggest categories, the rest folded into one "Other" row. */
+fun topShares(slices: List<CategorySlice>): List<RankedShareItem> {
+  val list = slices.filter { it.total > 0 }
+  val top = list.take(5).map { RankedShareItem(it.id ?: it.name, it.name, it.color, categoryIcon(it.name, null, it.icon), it.total) }
+  val rest = list.drop(5).sumOf { it.total }
+  return if (rest > 0) top + RankedShareItem("other", "Other", "#8E8E93", "ms:category", rest) else top
+}
+
 private fun pct(part: Double, whole: Double) = if (whole == 0.0) 0 else (part / whole * 100).roundToInt()
 
 /**
@@ -313,7 +322,7 @@ data class MonthFlow(val label: String, val income: Double, val expense: Double)
  * watches), income as a quiet neutral beside it. Tap a month to read in, out and what was kept.
  */
 @Composable
-fun CashFlowBars(months: List<MonthFlow>) {
+fun CashFlowBars(months: List<MonthFlow>, outLabel: String = "Spent") {
   val c = theme
   val accent = c.primary
   val neutral = c.lineStrong
@@ -363,7 +372,7 @@ fun CashFlowBars(months: List<MonthFlow>) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
       Swatch(neutral, "Money in")
-      Swatch(accent, "Spent")
+      Swatch(accent, outLabel)
     }
   }
 }

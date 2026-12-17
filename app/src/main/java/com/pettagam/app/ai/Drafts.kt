@@ -1,5 +1,11 @@
 package com.pettagam.app.ai
 
+import com.pettagam.app.lib.parseDetails
+import com.pettagam.app.lib.officialRate
+import com.pettagam.app.lib.puritiesOf
+import com.pettagam.app.lib.incomeOf
+import com.pettagam.app.lib.incomePrincipal
+import com.pettagam.app.lib.incomePlan
 import com.pettagam.app.budget.listBudgets
 import com.pettagam.app.catalog.matchBank
 import com.pettagam.app.catalog.networkById
@@ -29,11 +35,15 @@ import com.pettagam.app.db.softDelete
 import com.pettagam.app.lib.Details
 import com.pettagam.app.lib.PAYOUTS
 import com.pettagam.app.lib.Schedule
+import com.pettagam.app.lib.addMonths
 import com.pettagam.app.lib.calendarOf
+import com.pettagam.app.lib.payoutKind
 import com.pettagam.app.lib.defaultInflowKind
 import com.pettagam.app.lib.fdAccruedValue
 import com.pettagam.app.lib.hasPayoutMode
 import com.pettagam.app.lib.hasPurity
+import com.pettagam.app.lib.infoJson
+import com.pettagam.app.lib.infoOf
 import com.pettagam.app.lib.isFdLike
 import com.pettagam.app.lib.parseDate
 import com.pettagam.app.lib.scheduleOf
@@ -59,7 +69,23 @@ val RECORDS = setOf("account", "budget", "goal")
 data class NewInvestment(
   val type: String, val institution: String? = null, val rate: Double? = null, val maturity: Long? = null, val payout: String? = null,
   val regular: Double? = null, val every: Int = 1, val next: Long? = null, val purity: String? = null, val taxSaver: Boolean = false,
+  /** Payments already made, from a document: one entry each. Empty: the whole amount on the start date. */
+  val payments: List<Payment> = emptyList(),
+  /** The final regular payment. */
+  val last: Long? = null,
+  /** What the papers say it pays at maturity. */
+  val maturityAmount: Double? = null,
+  val info: List<Pair<String, String>> = emptyList(),
+  /** What it has paid out so far while it runs. */
+  val payouts: List<Payment> = emptyList(),
+  /** What it pays out regularly from here on. */
+  val income: Schedule? = null,
 )
+
+data class Payment(val date: Long, val amount: Double, val units: Double? = null)
+
+fun paymentsJson(all: List<Payment>) = JSONArray(all.map { JSONObject().put("date", it.date).put("amount", it.amount).putOpt("units", it.units) })
+fun paymentsOf(a: JSONArray?) = a.mapObjects { Payment(it.optLong("date"), it.optDouble("amount"), if (it.has("units")) it.optDouble("units") else null) }
 
 /** status: "new" | "saving" | "saved" | "edited" (opened in the form) | "replaced" (corrected by a later one) | "undone" */
 data class EntryDraft(
@@ -106,6 +132,7 @@ fun EntryDraft.toJson(): JSONObject = JSONObject().put("id", id).put("type", typ
     create?.let { c ->
       JSONObject().put("type", c.type).putOpt("institution", c.institution).putOpt("rate", c.rate).putOpt("maturity", c.maturity).putOpt("payout", c.payout)
         .putOpt("regular", c.regular).put("every", c.every).putOpt("next", c.next).putOpt("purity", c.purity).put("taxSaver", c.taxSaver)
+        .put("payments", paymentsJson(c.payments)).putOpt("last", c.last).putOpt("maturityAmount", c.maturityAmount).put("info", infoJson(c.info)).put("payouts", paymentsJson(c.payouts)).putOpt("income", c.income?.let { i -> Details().apply { income = i }.toString() })
     },
   )
 
@@ -116,7 +143,8 @@ fun draftOf(j: JSONObject) = EntryDraft(
   j.optJSONObject("create")?.let { c ->
     fun num(k: String) = if (c.has(k)) c.optDouble(k) else null
     fun ms(k: String) = if (c.has(k)) c.optLong(k) else null
-    NewInvestment(c.optString("type"), c.text("institution"), num("rate"), ms("maturity"), c.text("payout"), num("regular"), c.optInt("every", 1), ms("next"), c.text("purity"), c.optBoolean("taxSaver"))
+    NewInvestment(c.optString("type"), c.text("institution"), num("rate"), ms("maturity"), c.text("payout"), num("regular"), c.optInt("every", 1), ms("next"), c.text("purity"), c.optBoolean("taxSaver"),
+      paymentsOf(c.optJSONArray("payments")), ms("last"), num("maturityAmount"), infoOf(c.optJSONArray("info")), paymentsOf(c.optJSONArray("payouts")), c.text("income")?.let { parseDetails(it).income })
   },
   j.text("title"), j.optJSONObject("fields")?.let { f -> f.keys().asSequence().associateWith { f.optString(it) } } ?: emptyMap(), j.optJSONArray("missing").strings(),
 )
@@ -203,8 +231,16 @@ val CREATABLE = INVESTMENT_TYPE_LABELS.keys - "chit"
 suspend fun draftNewInvestment(db: Db, a: JSONObject, now: Long): EntryDraft {
   val type = a.optString("type").takeIf { it in CREATABLE } ?: throw ToolError("type must be one of ${CREATABLE.joinToString(", ")}. A chit fund is added on the Invest tab")
   fun day(k: String): Long? = a.text(k)?.let { parseDate(it) ?: throw ToolError("$k must look like 2026-12-16") }
-  val amount = amountOf(a)
-  val start = day("start_date") ?: parseDate(toInputDate(now))!!
+  // The total is added up here: the AI only copies the rows.
+  fun made(k: String) = a.optJSONArray(k).mapObjects { p ->
+    val on = p.text("date")?.let { parseDate(it) } ?: throw ToolError("Each of the $k needs its date, like 2026-12-16")
+    if (on > now) throw ToolError("$k are only the ones already made; a payment to come goes in next_date")
+    Payment(on, amountOf(p), p.optDouble("units").takeIf { it.isFinite() && it > 0 && usesUnits(type) })
+  }.sortedBy { it.date }.also { if (it.size > 400) throw ToolError("At most 400 $k") }
+  val payments = made("payments")
+  val payouts = made("payouts")
+  val amount = if (payments.isEmpty()) amountOf(a) else Math.round(payments.sumOf { it.amount } * 100) / 100.0
+  val start = day("start_date") ?: payments.firstOrNull()?.date ?: parseDate(toInputDate(now))!!
   if (start > now + 366 * 86_400_000L) throw ToolError("start_date is more than a year ahead")
   // The app works out the end date from a tenure, so the AI never does date sums.
   val months = a.optInt("tenure_months", 0); val days = a.optInt("tenure_days", 0)
@@ -214,22 +250,29 @@ suspend fun draftNewInvestment(db: Db, a: JSONObject, now: Long): EntryDraft {
   if (rate != null && (rate <= 0 || rate > 40)) throw ToolError("interest_rate is % a year, like 7.1")
   val payout = if (hasPayoutMode(type)) a.text("interest_paid")?.also { p -> if (PAYOUTS.none { it.value == p }) throw ToolError("interest_paid must be one of ${PAYOUTS.joinToString(", ") { it.value }}") } ?: "cumulative" else null
   val plan = scheduleOf(type)
-  val regular = a.optDouble("regular_amount").takeIf { it.isFinite() && it > 0 && plan != null }
   val every = a.optInt("regular_every_months", 1).let { e -> if (plan == null || e in plan.every) e else throw ToolError("regular_every_months must be one of ${plan.every.joinToString(", ")}") }
+  val inAll = a.optInt("regular_payments_in_all", 0).takeIf { it in 1..1200 }
+  val last = day("last_payment_date") ?: inAll?.let { addMonths(start, (it - 1) * every) }
+  val regular = a.optDouble("regular_amount").takeIf { it.isFinite() && it > 0 && plan != null && (last == null || last >= now) } // over: nothing left to remind of
+  val pays = a.amount("maturity_amount")?.takeIf { it > 0 && it < 1e12 && usesMaturity(type) }
+  val info = a.optJSONArray("details").mapObjects { (it.text("label")?.trim()?.take(30) ?: "") to (it.text("value")?.trim()?.take(80) ?: "") }.filter { it.first.isNotEmpty() && it.second.isNotEmpty() }.distinctBy { it.first.lowercase() }.take(12)
   val next = if (regular == null) null else day("next_date") ?: calendarOf(start).apply { do add(Calendar.MONTH, every) while (timeInMillis <= now) }.timeInMillis
+  val income = incomePlan(
+    type, payout, incomePrincipal(amount, null, info), rate, start, maturity, now, a.amount("income_amount"), a.optInt("income_every_months", 0).takeIf { it in (incomeOf(type)?.every ?: emptyList()) }, day("next_income_date"),
+  )
   val account = a.text("account")?.let { n -> pick("account", n, listAccounts(db)) { it.name } }
   val institution = a.text("institution")?.trim()?.take(60)
   if (a.text("name") == null && type in NAMED) throw ToolError("Required: the name of the ${INVESTMENT_TYPE_LABELS[type]}. Ask the user")
-  val units = a.optDouble("units").takeIf { it.isFinite() && it > 0 && usesUnits(type) }
+  val units = if (payments.isNotEmpty() && payments.all { it.units != null }) payments.sumOf { it.units!! } else a.optDouble("units").takeIf { it.isFinite() && it > 0 && usesUnits(type) }
   val name = a.text("name")?.trim()?.take(80) ?: listOfNotNull(institution, INVESTMENT_TYPE_LABELS[type]).joinToString(" ")
   val same = listInvestments(db).any { it.type == type && (it.name.equals(name, true) || kotlin.math.abs(it.investedAmount - amount) < 1) && kotlin.math.abs((it.startDate ?: start) - start) < 45 * 86_400_000L }
   return EntryDraft(
     UUID.randomUUID().toString(), "create", amount, start, account?.id, account?.name, investmentName = name, units = units,
     note = a.text("note")?.trim()?.take(300), duplicate = same,
-    create = NewInvestment(type, institution, rate, maturity, payout, regular, every, next, if (hasPurity(type)) a.text("purity")?.takeIf { it in listOf("24K", "22K", "18K") } else null, taxSaverOf(type) != null && a.optBoolean("tax_saver")),
+    create = NewInvestment(type, institution, rate, maturity, payout, regular, every, next, if (hasPurity(type)) a.text("purity")?.takeIf { it in puritiesOf(type) } else null, taxSaverOf(type) != null && a.optBoolean("tax_saver"), payments, last.takeIf { regular != null }, pays, info, payouts, income),
     missing = recommend(
-      a, "bank or company" to (institution == null && type !in NAMED && type !in listOf("gold", "silver", "real_estate", "other")), "interest rate" to (usesRate(type) && rate == null),
-      "how long it runs" to (usesMaturity(type) && type !in listOf("ppf", "ssy", "lic", "ulip", "sgb") && maturity == null), "units or grams" to (usesUnits(type) && units == null), "account paid from" to (account == null),
+      a, "bank or company" to (institution == null && type !in NAMED && type !in listOf("gold", "silver", "real_estate", "other")), "interest rate" to (usesRate(type) && rate == null && officialRate(type) == null),
+      "how long it runs" to (usesMaturity(type) && type !in listOf("ppf", "ssy", "lic", "ulip", "sgb") && maturity == null), "units or grams" to (usesUnits(type) && units == null), "account paid from" to (account == null && payments.isEmpty()),
     ),
   )
 }
@@ -258,11 +301,15 @@ suspend fun draftAccount(db: Db, a: JSONObject, now: Long): EntryDraft {
   val due = if (card || loan) a.day("due_day") else null
   val rate = if (loan) a.amount("interest_rate")?.also { if (it < 0 || it >= 100) throw ToolError("interest_rate is % a year, like 8.5") } else null
   val emi = if (loan) a.amount("emi")?.takeIf { it > 0 } else null
+  // A printed balance is what the day ended with, so the account starts the day after; one from today just counts from now.
+  val asOf = a.text("balance_date")?.let { parseDate(it) ?: throw ToolError("balance_date must look like 2026-12-16") }?.takeIf { balance != null }
+    ?.let { calendarOf(it).apply { add(Calendar.DAY_OF_MONTH, 1) }.timeInMillis }?.takeIf { it <= now }
   val fields = buildMap {
     put("type", type)
     institution?.let { put("institution", it) }; last4?.let { put("last4", it) }; cardLast4?.let { put("card_last4", it) }
     limit?.let { put("limit", plain(it)) }; statement?.let { put("statement_day", "$it") }; due?.let { put("due_day", "$it") }
     rate?.let { put("rate", plain(it)) }; emi?.let { put("emi", plain(it)) }
+    asOf?.let { put("since", "$it") }
     if (card || bank) networkById(a.text("network")?.lowercase())?.let { put("network", it.id) }
   }
   val same = listAccounts(db).any { it.name.equals(name, true) || (last4 != null && it.type == type && it.last4 == last4) }
@@ -329,7 +376,7 @@ suspend fun saveDraft(db: Db, d: EntryDraft) {
       Account(
         id = d.id, name = d.title ?: "Account", type = f.getValue("type"), institution = f["institution"], last4 = f["last4"], cardLast4 = f["card_last4"], openingBalance = d.amount,
         creditLimit = f["limit"]?.toDoubleOrNull(), billingDay = f["statement_day"]?.toIntOrNull(), dueDay = f["due_day"]?.toIntOrNull(), interestRate = f["rate"]?.toDoubleOrNull(),
-        emi = f["emi"]?.toDoubleOrNull(), network = f["network"], notes = d.note,
+        emi = f["emi"]?.toDoubleOrNull(), network = f["network"], notes = d.note, openingDate = f["since"]?.toLongOrNull(),
       ),
     ).let {}
     "budget" -> {
@@ -352,13 +399,16 @@ suspend fun saveDraft(db: Db, d: EntryDraft) {
         interestRate = c.rate, startDate = d.date, maturityDate = c.maturity, notes = d.note,
         details = Details().apply {
           payout = c.payout
-          schedule = if (c.regular != null && c.next != null) Schedule(c.regular, c.every, c.next) else null
+          schedule = if (c.regular != null && c.next != null) Schedule(c.regular, c.every, c.next, c.last) else null
+          income = c.income
+          maturityAmount = c.maturityAmount
+          info = c.info
           purity = c.purity
           if (taxSaverOf(c.type) != null) taxSaver = c.taxSaver
         }.toString(),
       ),
     )
-    saveEntry(db, getInvestment(db, d.id)!!, EntryInput(id = "${d.id}-1", kind = defaultInflowKind(c.type), date = d.date, amount = d.amount, units = d.units, note = "Opening amount", accountId = d.accountId))
+    saveOpening(db, getInvestment(db, d.id)!!, c.payments, Payment(d.date, d.amount, d.units), d.accountId, c.payouts)
     return
   }
   if (d.investmentId != null) {
@@ -368,6 +418,14 @@ suspend fun saveDraft(db: Db, d: EntryDraft) {
   }
   if (d.toId != null && getAccount(db, d.toId) == null) throw Exception("${d.toName} was deleted")
   save(db, Transaction(id = d.id, type = d.type, amount = d.amount, accountId = d.accountId ?: throw Exception("No account"), toAccountId = d.toId, categoryId = d.categoryId, date = d.date, merchant = d.merchant, note = d.note))
+}
+
+/** A new investment's first entries: each payment its papers list, or the whole amount at once. Ids follow the investment's, so saving twice writes them once. */
+suspend fun saveOpening(db: Db, inv: Investment, payments: List<Payment>, whole: Payment, accountId: String?, payouts: List<Payment> = emptyList()) {
+  payments.ifEmpty { listOf(whole) }.forEachIndexed { i, p ->
+    saveEntry(db, inv, EntryInput(id = "${inv.id}-${i + 1}", kind = defaultInflowKind(inv.type), date = p.date, amount = p.amount, units = p.units, note = if (payments.isEmpty()) "Opening amount" else null, accountId = accountId))
+  }
+  payouts.forEachIndexed { i, p -> saveEntry(db, inv, EntryInput(id = "${inv.id}-p${i + 1}", kind = payoutKind(inv.type), date = p.date, amount = p.amount, units = null, note = null, accountId = null)) }
 }
 
 suspend fun undoDraft(db: Db, d: EntryDraft) {
@@ -381,7 +439,7 @@ suspend fun undoDraft(db: Db, d: EntryDraft) {
     }
   }
   if (d.create != null) {
-    getInvestmentEntry(db, "${d.id}-1")?.let { deleteEntry(db, it) } // takes its transaction in the account with it
+    listInvestmentEntries(db, d.id).forEach { deleteEntry(db, it) } // takes their transactions in the account with them
     softDelete(db, "investments", d.id)
   } else if (d.investmentId != null) getInvestmentEntry(db, d.id)?.let { deleteEntry(db, it) } else softDelete(db, "transactions", d.id)
 }

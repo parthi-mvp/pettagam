@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.pettagam.app.db.TxnRow
 import com.pettagam.app.lib.dayLabel
 import com.pettagam.app.lib.moneyExact
+import com.pettagam.app.lib.monthLabel
 import com.pettagam.app.lib.parseTags
 import com.pettagam.app.lib.tidyName
 import com.pettagam.app.nav.router
@@ -52,19 +53,21 @@ fun TxnList(rows: List<TxnRow>) {
   val days = daysOf(rows)
   // Read once per mount; "Today" only needs day precision.
   val now = remember { System.currentTimeMillis() }
+  val months = days.isNotEmpty() && monthLabel(days.first().date) != monthLabel(days.last().date)
   Column(Modifier.fillMaxWidth()) {
     for (d in days) key(d.key) {
-      DayHead(d, now)
+      DayHead(d, now, months)
       for (r in d.rows) key(r.id) { TxnRowItem(r) }
     }
   }
 }
 
-/** The day as a big numeral, its name, and what went out, joined by a rule. */
+/** The day as a big numeral, its name, and what went out, joined by a rule. `month`: named too, for a list that isn't of one month. */
 @Composable
-fun DayHead(d: Day, now: Long) {
+fun DayHead(d: Day, now: Long, month: Boolean = false) {
   val spent = d.rows.filter { it.type == "expense" }.sumOf { it.amount }
-  val name = dayLabel(d.date, now).substringBefore(',')
+  val day = dayLabel(d.date, now).substringBefore(',')
+  val name = if (month && !day.endsWith("day")) "$day, ${monthLabel(d.date)}" else day
   Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 2.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
     Text("${calendarOf(d.date).get(Calendar.DAY_OF_MONTH)}", weight = 600, px = 24, line = 28, letterSpacing = -0.5, family = FontFigures)
     Text(name, variant = Variant.Label)

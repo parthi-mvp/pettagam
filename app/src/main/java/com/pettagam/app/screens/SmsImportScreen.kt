@@ -61,6 +61,7 @@ import com.pettagam.app.sms.RawSms
 import com.pettagam.app.sms.SmsCandidate
 import com.pettagam.app.sms.advanceSmsCursor
 import com.pettagam.app.sms.buildCandidates
+import com.pettagam.app.sms.earlierNotices
 import com.pettagam.app.sms.importCandidates
 import com.pettagam.app.sms.periodRange
 import com.pettagam.app.sms.rangeLabel
@@ -161,7 +162,7 @@ fun SmsImportScreen(p: Params) {
       try {
         val inbox = readInbox(r.from, LIMIT, r.to)
         if (inbox.size >= LIMIT) toast.info("Read the newest $LIMIT messages. Pick a shorter range to reach older ones.")
-        items = buildCandidates(App.db, inbox, withDeleted = true)
+        items = buildCandidates(App.db, inbox + earlierNotices(r.from), withDeleted = true)
         scanned = Scanned(r, inbox)
         haptic.light()
       } catch (e: CancellationException) {
@@ -423,9 +424,9 @@ fun SmsImportScreen(p: Params) {
                           )
                         }
                       },
-                      subtitle = if (acc != null && c.deleted) (if (c.selected) "Will be added back" else "You deleted this · tick to add back") else if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
+                      subtitle = if (acc != null && c.deleted) (if (c.selected) "Will be added back" else "You deleted this · tick to add back") else if (acc != null && c.announced) "${acc.name} · Announced only: check it was paid" else if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
                       else "Choose account${if (!c.last4.isNullOrEmpty()) " for ••${c.last4}" else ""}",
-                      subtitleColor = if (acc == null) theme.primary else if (c.deleted) theme.warningFg else null,
+                      subtitleColor = if (acc == null) theme.primary else if (c.deleted || c.announced) theme.warningFg else null,
                       right = "${if (c.atm) "" else if (income) "+" else "−"}${money(c.amount, true)}",
                       rightColor = if (income) theme.success else null,
                       rightSub = timeLabel(c.sms.date),

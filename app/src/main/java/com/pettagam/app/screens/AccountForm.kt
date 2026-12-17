@@ -44,6 +44,10 @@ import com.pettagam.app.components.NetworkMark
 import com.pettagam.app.db.ACCOUNT_TYPE_LABELS
 import com.pettagam.app.db.Account
 import com.pettagam.app.db.accountBalances
+import com.pettagam.app.db.accountEntries
+import com.pettagam.app.db.entriesBefore
+import com.pettagam.app.db.resetAccount
+import com.pettagam.app.db.setSetting
 import com.pettagam.app.db.getAccount
 import com.pettagam.app.db.isCardLike
 import com.pettagam.app.db.isLiability
@@ -52,7 +56,10 @@ import com.pettagam.app.db.save
 import com.pettagam.app.db.softDelete
 import com.pettagam.app.db.useLiveQuery
 import com.pettagam.app.lib.haptic
+import com.pettagam.app.lib.dateLabel
 import com.pettagam.app.lib.money
+import com.pettagam.app.lib.parseDate
+import com.pettagam.app.lib.toInputDate
 import com.pettagam.app.nav.Params
 import com.pettagam.app.nav.StackOptions
 import com.pettagam.app.nav.router
@@ -60,10 +67,18 @@ import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Button
 import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
+import com.pettagam.app.ui.DateField
+import com.pettagam.app.ui.DateRow
 import com.pettagam.app.ui.DialogButton
 import com.pettagam.app.ui.Field
 import com.pettagam.app.ui.FormSection
 import com.pettagam.app.ui.Screen
+import com.pettagam.app.ui.Sheet
+import com.pettagam.app.ui.SheetRef
+import com.pettagam.app.ui.SwitchRow
+import com.pettagam.app.ui.ToastAction
+import com.pettagam.app.ui.rememberSheetRef
+import com.pettagam.app.ui.toast
 import com.pettagam.app.ui.Text
 import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
@@ -114,6 +129,13 @@ private val CHOICES = TypeChoices(
 @Composable
 fun AccountTypeScreen(@Suppress("UNUSED_PARAMETER") p: Params) = TypePage(CHOICES, "New account") { router.replace("/account-form", "type" to it) }
 
+/** What the "Balance as of" day does, and which day to pick. */
+private fun asOfHint(type: String, set: Boolean, older: Int) = listOfNotNull(
+  if (set) "Entries before this day stay in your history but don’t change the balance." else "Optional. Pick the day the amount above is for, and older entries won’t change it.",
+  if (isCardLike(type)) "For a card, use a statement’s total due and the day after its statement date." else null,
+  if (older > 0) "$older older ${if (older == 1) "entry doesn’t" else "entries don’t"} count in this balance." else null,
+).joinToString(" ")
+
 private fun isWholeDay(n: Double) = n.isFinite() && n == floor(n) && n >= 1 && n <= 31
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -127,6 +149,7 @@ fun AccountFormScreen(p: Params) {
   var last4 by rememberSaveable { mutableStateOf(p["last4"]?.ifEmpty { null } ?: "") }
   var cardLast4 by rememberSaveable { mutableStateOf(p["cardLast4"]?.ifEmpty { null } ?: "") }
   var opening by rememberSaveable { mutableStateOf(p["opening"]?.ifEmpty { null } ?: "") }
+  var since by rememberSaveable { mutableStateOf(p["since"] ?: "") } // the day the opening balance is for; empty = every entry counts
   var limit by rememberSaveable { mutableStateOf(p["limit"]?.ifEmpty { null } ?: "") }
   var billingDay by rememberSaveable { mutableStateOf(p["billingDay"]?.ifEmpty { null } ?: "") }
   var notes by rememberSaveable { mutableStateOf(p["notes"]?.ifEmpty { null } ?: "") }
@@ -139,6 +162,8 @@ fun AccountFormScreen(p: Params) {
   var saving by remember { mutableStateOf(false) }
   val balances = useLiveQuery(listOf("accounts", "transactions")) { d -> accountBalances(d) }.data
   val balance = if (id != null) balances?.get(id) else null
+  val sinceMs = parseDate(since)
+  val older = useLiveQuery(listOf("transactions"), id to sinceMs) { d -> if (id != null && sinceMs != null) entriesBefore(d, id, sinceMs) else 0 }.data ?: 0
 
   LaunchedEffect(id) {
     if (id == null || loaded) return@LaunchedEffect
@@ -150,6 +175,7 @@ fun AccountFormScreen(p: Params) {
     last4 = a.last4 ?: ""
     cardLast4 = a.cardLast4 ?: ""
     opening = str(a.openingBalance)
+    since = toInputDate(a.openingDate)
     limit = a.creditLimit?.let(::str) ?: ""
     billingDay = a.billingDay?.toString() ?: ""
     notes = a.notes ?: ""
@@ -173,6 +199,8 @@ fun AccountFormScreen(p: Params) {
     // The server rejects these (numeric(14,2), day 1–31); a rejected row would stall every upload.
     val amounts = listOf(num(opening), if (isCardLike(type)) num(limit) else null)
     if (amounts.any { it != null && !(abs(it) < 1e12) }) return dialog("Enter amounts as plain numbers", "e.g. 25000 or -1500.50")
+    val from = parseDate(since)
+    if (from != null && from > System.currentTimeMillis()) return dialog("Pick today or an earlier day", "Entries before the “Balance as of” day don’t count.")
     val day = if (isCardLike(type)) num(billingDay) else null
     if (day != null && !isWholeDay(day)) return dialog("Statement day should be 1–31")
     val loan = type == "loan"
@@ -202,12 +230,14 @@ fun AccountFormScreen(p: Params) {
           dueDay = due?.toInt(),
           interestRate = r,
           emi = e,
+          openingDate = from,
         ),
       )
       router.back()
     }
   }
 
+  val reset = rememberSheetRef()
   fun onDelete() = dialog(
     "Delete account?", "Its transactions stay but will show without an account.",
     listOf(
@@ -227,11 +257,18 @@ fun AccountFormScreen(p: Params) {
 
     Column(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.spacedBy(2.dp)) {
       Text(
-        if (type == "lent") "They owe you" else if (type == "borrowed") "You owe" else if (liability) "Outstanding now" else "Balance now",
+        if (type == "lent") "They owe you" else if (type == "borrowed") "You owe" else (if (liability) "Outstanding " else "Balance ") + if (sinceMs != null) "at the start of ${dateLabel(sinceMs)}" else "now",
         variant = Variant.Eyebrow,
       )
       BigAmount(opening, { opening = it }, "Opening balance in rupees", signed = !liability && !personal)
-      Text("Starting point; transactions you add from now on adjust it.", variant = Variant.Small)
+      if (sinceMs == null) Text("Starting point; transactions you add from now on adjust it.", variant = Variant.Small)
+    }
+    FormPanel(null, asOfHint(type, sinceMs != null, older)) {
+      DateRow("Balance as of", since, { since = it })
+      if (sinceMs != null) {
+        RowDivider()
+        Box(Modifier.fillMaxWidth().tap { since = "" }.padding(horizontal = 16.dp, vertical = 12.dp)) { Text("Remove the date, count every entry", variant = Variant.Label, tone = Tone.Primary) }
+      }
     }
 
     val institutional = type != "cash" && !personal
@@ -330,9 +367,53 @@ fun AccountFormScreen(p: Params) {
     FormSection { Field("Notes", notes, { notes = it }, multiline = true, placeholder = "Customer ID, branch, anything to remember") }
 
     if (id != null) {
+      Box(Modifier.fillMaxWidth().tap { reset.present() }.padding(vertical = 10.dp), Alignment.Center) {
+        Text("Clear all entries and start again", variant = Variant.Label, tone = Tone.Danger)
+      }
       Box(Modifier.fillMaxWidth().tap { onDelete() }.padding(vertical = 10.dp), Alignment.Center) {
         Text("Delete account", variant = Variant.Label, tone = Tone.Danger)
       }
     }
+  }
+  if (id != null) ResetAccountSheet(reset, id)
+}
+
+/** Clears one account's entries and gives it a new starting balance. Can be undone from the message that follows. */
+@Composable
+private fun ResetAccountSheet(sheet: SheetRef, id: String) {
+  val entries = useLiveQuery(listOf("transactions", "accounts"), id) { accountEntries(it, id) }.data
+  val account = useLiveQuery(listOf("accounts"), id) { getAccount(it, id) }.data
+  var moves by remember { mutableStateOf(true) }
+  var opening by remember(account?.openingBalance) { mutableStateOf(account?.openingBalance?.let(::str) ?: "") }
+  var since by remember(account?.openingDate) { mutableStateOf(toInputDate(account?.openingDate)) }
+  if (entries == null || account == null) return
+  val ids = if (moves) entries.own + entries.transfers else entries.own
+  val start = if (opening.isBlank()) 0.0 else num(opening) ?: 0.0
+  val valid = abs(start) < 1e12 // false for NaN too
+  val what = "${ids.size} ${if (ids.size == 1) "entry" else "entries"}"
+  Sheet(sheet, "Clear ${account.name}?", "The account stays. Its entries are deleted, here and on your other synced phones.", scrollable = true, full = true) {
+    if (entries.transfers.isNotEmpty()) SwitchRow(
+      "Delete its ${entries.transfers.size} transfer${if (entries.transfers.size == 1) "" else "s"} too", moves, { moves = it },
+      description = if (entries.others.isEmpty()) "Investments keep their own records." else if (moves) "The balance of ${entries.others.joinToString(", ")} changes too, because the transfers go from there as well." else "They stay, and still count in this account’s balance.",
+    )
+    Field(
+      if (isLiability(account.type)) "Owed at the start" else "Balance at the start", opening, { opening = it }, prefix = "₹", keyboard = KeyboardType.Decimal,
+      error = if (valid) null else "Enter a plain number, e.g. 25000",
+      hint = "What it was just before the first entry you’ll add. For a statement: its opening balance, or a card’s previous dues.",
+    )
+    val from = parseDate(since)
+    val future = from != null && from > System.currentTimeMillis()
+    DateField("Balance as of (optional)", since, { since = it }, hint = if (future) "Pick today or an earlier day." else "Entries before this day won’t change the balance.${if (isCardLike(account.type)) " For a card’s previous dues, the day after the previous statement." else ""}")
+    if (from != null) Text("Remove the date", Modifier.tap { since = "" }.padding(vertical = 6.dp), Variant.Label, tone = Tone.Primary)
+    Button("Clear $what", {
+      App.scope.launch {
+        val undo = resetAccount(App.db, id, ids, start, from)
+        setSetting(App.db, statementKey(id), null)
+        haptic.success()
+        sheet.dismiss()
+        router.back() // the form still holds the old starting balance; saving it would put it back
+        toast.success("${account.name} cleared", "$what deleted", ToastAction("Undo") { App.scope.launch { undo() } }, 10_000)
+      }
+    }, variant = ButtonVariant.Danger, fullWidth = true, enabled = valid && !future)
   }
 }

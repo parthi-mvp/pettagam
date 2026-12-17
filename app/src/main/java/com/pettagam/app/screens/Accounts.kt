@@ -5,12 +5,8 @@ import com.pettagam.app.ui.Choice
 import com.pettagam.app.ui.Headline
 import com.pettagam.app.ui.Reading
 import com.pettagam.app.ui.TextTabs
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,20 +29,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.pettagam.app.components.AccountCard
 import com.pettagam.app.components.CARD_PEEK
 import com.pettagam.app.components.CARD_RATIO
-import com.pettagam.app.components.TxnList
 import com.pettagam.app.db.Account
 import com.pettagam.app.db.accountBalances
-import com.pettagam.app.db.isCardLike
 import com.pettagam.app.db.isLiability
 import com.pettagam.app.db.listAccounts
-import com.pettagam.app.db.listTransactions
 import com.pettagam.app.db.useLiveQuery
 import com.pettagam.app.lib.haptic
 import com.pettagam.app.lib.money
@@ -57,10 +49,8 @@ import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Button
 import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
-import com.pettagam.app.ui.Card
 import com.pettagam.app.ui.Empty
 import com.pettagam.app.ui.Screen
-import com.pettagam.app.ui.Stat
 import com.pettagam.app.ui.Text
 import com.pettagam.app.ui.Variant
 import com.pettagam.app.ui.pressable
@@ -99,11 +89,6 @@ fun AccountsScreen(p: Params) {
   val groups = GROUPS.filter { g -> accounts.any { it.type in g.types } }
   val shown = if (group == "all") accounts else accounts.filter { a -> GROUPS.find { it.id == group }?.types?.contains(a.type) == true }
   val open = shown.find { it.id == openId }
-  val openKey = open?.id
-
-  val recent = useLiveQuery(listOf("transactions", "accounts", "categories"), openKey) { db ->
-    if (openKey != null) listTransactions(db, accountId = openKey, limit = 3) else emptyList()
-  }.data
 
   fun toggle(a: Account) {
     haptic.light()
@@ -138,8 +123,8 @@ fun AccountsScreen(p: Params) {
         shown.forEachIndexed { i, a ->
           val isOpen = a.id == open?.id
           val prevOpen = i > 0 && shown[i - 1].id == open?.id
-          // Closed cards overlap the one before so only its top row shows; nothing overlaps an open card
-          // or the details under it. The last card is never covered, so it shows in full.
+          // Closed cards overlap the one before so only its top row shows; nothing overlaps an open card.
+          // The last card is never covered, so it shows in full.
           val target = if (i == 0) 0.dp else if (prevOpen) 14.dp else CARD_PEEK.toFloat().dp - cardHeight
           val marginTop by animateDpAsState(target, spring(dampingRatio = 0.85f, stiffness = 300f), label = "card")
           Column(
@@ -158,36 +143,12 @@ fun AccountsScreen(p: Params) {
                 account = a, balance = bal(a), width = cardWidth,
                 footer = if (isOpen) ({
                   Box(
-                    Modifier.pressable(0.95f, label = "Add an entry to ${a.name}") { router.push("/transaction-form", "accountId" to a.id) }
+                    Modifier.pressable(0.95f, label = "View ${a.name}") { router.push("/account", "id" to a.id) }
                       .clip(RoundedCornerShape(10.dp)).background(Color.White).height(36.dp).padding(horizontal = 16.dp),
                     Alignment.Center,
-                  ) { Text("Add entry", weight = 600, color = Color(0xFF111111)) }
+                  ) { Text("View", weight = 600, color = Color(0xFF111111)) }
                 }) else null,
               )
-            }
-
-            // What the card can't say: limit left, statement day, the last few entries.
-            AnimatedVisibility(isOpen, enter = fadeIn(tween(200)), exit = ExitTransition.None) {
-              Column(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
-                val limit = a.creditLimit
-                if (isCardLike(a.type) && ((limit != null && limit != 0.0) || (a.billingDay != null && a.billingDay != 0))) {
-                  Card {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                      if (limit != null && limit != 0.0) {
-                        Stat("Available", money(limit - bal(a)), Modifier.weight(1f))
-                        Stat("Limit", money(limit), Modifier.weight(1f))
-                      }
-                      if (a.billingDay != null && a.billingDay != 0) Stat("Statement", "Day ${a.billingDay}", Modifier.weight(1f))
-                    }
-                  }
-                }
-                if (!recent.isNullOrEmpty()) TxnList(rows = recent)
-                else Text("No entries on this account yet.", Modifier.fillMaxWidth(), Variant.Small, align = TextAlign.Center)
-                Button(
-                  "Edit account", { router.push("/account-form", "id" to a.id) },
-                  size = ButtonSize.Sm, variant = ButtonVariant.Secondary, icon = "settings", fullWidth = true,
-                )
-              }
             }
           }
         }

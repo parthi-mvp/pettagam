@@ -3,6 +3,7 @@ package com.pettagam.app.ai
 // Validates what the AI model returns. Pure (org.json only) so it runs in JVM tests.
 
 import com.pettagam.app.sms.jsRegex
+import com.pettagam.app.statement.FEE_KINDS
 import com.pettagam.app.sms.jsTrim
 import com.pettagam.app.sms.toNumber
 import org.json.JSONArray
@@ -71,6 +72,38 @@ fun readAiSms(text: String, count: Int, categories: List<Cat>): List<AiSmsItem> 
     out += AiSmsItem(i, type as String, amount, merchant, matchName(it.get2("category"), names))
   }
   return out
+}
+
+/** One payment the AI found on a statement: the line it starts on, and the balance printed after it. `kind`: "bill" | "cash" | "other". */
+data class AiStatementRow(val line: Int, val y: Int, val m: Int, val d: Int, val payee: String?, val amount: Double, val credit: Boolean, val balance: Double?, val category: String?, val kind: String, val fee: String?, val auto: Boolean)
+
+/** What the AI read in one part of a statement. The figures are the statement's own totals, where this part has them. */
+class AiStatementPart(val rows: List<AiStatementRow>, val card: Boolean?, val opening: Double?, val closing: Double?, val start: Triple<Int, Int, Int>?, val end: Triple<Int, Int, Int>?, /** Rows that made no sense. */ val bad: Int)
+
+private fun ymd(v: Any?) = (v as? String)?.let { YMD.find(jsTrim(it)) }?.groupValues?.let { Triple(it[1].toInt(), it[2].toInt(), it[3].toInt()) }?.takeIf { it.second in 1..12 && it.third in 1..31 }
+
+/** Throws when the reply isn't a statement at all: a part that silently came back empty would lose payments. */
+fun readAiStatement(text: String, lines: IntRange, categories: List<Cat>): AiStatementPart {
+  val j = readJson(text) as? JSONObject
+  val items = j?.get2("rows") as? JSONArray ?: throw JSONException("The AI’s answer wasn’t a statement")
+  var bad = 0
+  val rows = items.items().mapNotNull { raw ->
+    val o = raw as? JSONObject
+    val line = intOf(o?.get2("l"))
+    val day = ymd(o?.get2("d"))
+    val amount = amountOf(o?.get2("a"))
+    val credit = o?.get2("c") as? Boolean
+    if (line != null && line !in lines) return@mapNotNull null // the next part's: it reads that one itself
+    if (line == null || day == null || amount == null || !amount.isFinite() || amount <= 0 || credit == null) { bad++; return@mapNotNull null }
+    val kind = (o.get2("t") as? String)?.takeIf { it == "bill" || it == "cash" } ?: "other"
+    AiStatementRow(
+      line, day.first, day.second, day.third, str(o.get2("p"), 40), amount, credit, amountOf(o.get2("b"))?.takeIf { it.isFinite() },
+      matchName(o.get2("k"), categories.filter { it.kind == if (credit) "income" else "expense" }.map { it.name }), kind,
+      (o.get2("f") as? String)?.takeIf { it in FEE_KINDS }, o.get2("r") == true,
+    )
+  }
+  fun figure(k: String) = amountOf(j.get2(k))?.takeIf { it.isFinite() }
+  return AiStatementPart(rows, when (j.get2("kind")) { "card" -> true; "account" -> false; else -> null }, figure("opening"), figure("closing"), ymd(j.get2("start")), ymd(j.get2("end")), bad)
 }
 
 data class AiDraft(

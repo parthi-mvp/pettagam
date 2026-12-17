@@ -68,6 +68,7 @@ dependencies {
   implementation("com.squareup.okhttp3:okhttp:5.5.1")
   implementation("org.bouncycastle:bcprov-jdk18on:1.87") // scrypt, for backups the Expo app can read
   implementation("com.caverock:androidsvg-aar:1.4") // bank logos
+  implementation("com.tom-roush:pdfbox-android:2.0.27.0") { exclude(group = "org.bouncycastle") } // statement PDFs; its older BouncyCastle clashes with ours and only certificate-locked PDFs need it
   testImplementation("junit:junit:4.13.2")
   testImplementation("org.json:json:20261213")
   testImplementation("androidx.sqlite:sqlite-bundled-jvm:2.7.1") // runs the real database code in unit tests

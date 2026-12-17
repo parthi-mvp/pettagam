@@ -1,5 +1,10 @@
 package com.pettagam.app.db
 
+import com.pettagam.app.lib.rateBook
+import com.pettagam.app.lib.payoutKind
+import com.pettagam.app.lib.incomePrincipal
+import com.pettagam.app.lib.incomePlan
+import com.pettagam.app.lib.isInsurance
 import com.pettagam.app.lib.CashFlow
 import com.pettagam.app.lib.Flow
 import com.pettagam.app.lib.Holding
@@ -39,6 +44,7 @@ fun holdingOf(inv: Investment, entries: List<InvestmentEntry>, now: Long = Syste
     rate = inv.interestRate,
     compounding = compoundingFor(inv),
     maturity = inv.maturityDate,
+    book = rateBook(inv.type, inv.interestRate, link.rateFrom),
     live = if (price != null && price != 0.0 && at != null && at != 0L) LivePrice(price, at) else null,
     now = now,
   )
@@ -167,6 +173,21 @@ suspend fun linkTransaction(db: Db, txnId: String, inv: Investment, kind: String
   saveEntry(db, inv, EntryInput(kind = kind, date = t.date, amount = t.amount, units = units, note = t.note, accountId = accountId), txnId)
 }
 
+/**
+ * Regular income that has come. If the bank's credit is already here (imported from SMS or a statement) that one is linked,
+ * so it isn't counted twice; otherwise it's only noted on the investment. Returns whether it was linked.
+ * shortcut: matches the full amount only; one paid after TDS has to be linked by hand.
+ */
+suspend fun recordIncome(db: Db, inv: Investment, due: Long, amount: Double): Boolean {
+  val credit = db.all(
+    "SELECT id FROM transactions WHERE deleted = 0 AND type = 'income' AND ABS(amount - ?) < 1 AND date BETWEEN ? AND ? AND id NOT IN (SELECT txn_id FROM investment_entries WHERE deleted = 0 AND txn_id IS NOT NULL)",
+    listOf(amount, due - 3 * 86_400_000L, due + 10 * 86_400_000L),
+  ).singleOrNull()?.str("id")
+  if (credit != null) linkTransaction(db, credit, inv, payoutKind(inv.type), null)
+  else saveEntry(db, inv, EntryInput(id = "${inv.id}-i$due", kind = payoutKind(inv.type), date = due, amount = amount, units = null, note = null, accountId = null))
+  return credit != null
+}
+
 /** The investment entry a transaction belongs to, if any. */
 suspend fun entryForTxn(db: Db, txnId: String): InvestmentEntry? =
   db.first("SELECT * FROM investment_entries WHERE deleted = 0 AND txn_id = ?", listOf(txnId))?.let(::investmentEntryOf)
@@ -182,8 +203,12 @@ suspend fun deleteInvestment(db: Db, inv: Investment) {
  */
 suspend fun refreshInvestments(db: Db) {
   val keep = getSetting(db, "inv_values_v1") == null
-  for (inv in listInvestments(db)) {
-    if (inv.type == "chit") continue
+  for (old in listInvestments(db)) {
+    if (old.type == "chit") continue
+    // One that always pays out (post office MIS, SCSS, a bond) gets its plan by itself, from its next payment on.
+    val d = parseDetails(old)
+    val plan = if (d.income != null) null else incomePlan(old.type, d.payout, incomePrincipal(old.investedAmount, old.quantity, d.info), old.interestRate, old.startDate?.takeIf { it != 0L }, old.maturityDate, System.currentTimeMillis())
+    val inv = if (plan == null) old else old.copy(details = d.apply { income = plan }.toString()).also { save(db, it, silent = true) }
     if (keep) {
       val entries = listInvestmentEntries(db, inv.id)
       val h = holdingOf(inv, entries)
@@ -208,6 +233,9 @@ suspend fun refreshInvestments(db: Db) {
 }
 
 private const val MIN_XIRR_DAYS = 180
+
+/** A policy is shown at the premiums paid, which isn't what it would fetch: no return can be given until a value is entered, or its units are. */
+fun hasKnownValue(type: String, entries: List<InvestmentEntry>) = !isInsurance(type) || entries.any { it.kind == "valuation" || (type == "ulip" && (it.units ?: 0.0) > 0) }
 
 /** Annualised return (XIRR) from the entries and today's value; null under ~6 months of history (too noisy). */
 fun returnOf(entries: List<InvestmentEntry>, value: Double, now: Long = System.currentTimeMillis()): Double? {

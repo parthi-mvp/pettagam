@@ -73,10 +73,20 @@ suspend fun getInvestment(db: Db, id: String) = byId(db, "investments", id)?.let
 suspend fun getInvestmentEntry(db: Db, id: String) = byId(db, "investment_entries", id)?.let(::investmentEntryOf)
 suspend fun getBudget(db: Db, id: String) = byId(db, "budgets", id)?.let(::budgetOf)
 suspend fun getGoal(db: Db, id: String) = byId(db, "goals", id)?.let(::goalOf)
+suspend fun getVehicle(db: Db, id: String) = byId(db, "vehicles", id)?.let(::vehicleOf)
 
 suspend fun listAccounts(db: Db) = db.all("SELECT * FROM accounts WHERE deleted = 0 ORDER BY type, name").map(::accountOf)
 suspend fun listCategories(db: Db) = db.all("SELECT * FROM categories WHERE deleted = 0 ORDER BY kind, name").map(::categoryOf)
 suspend fun listInvestments(db: Db) = db.all("SELECT * FROM investments WHERE deleted = 0 ORDER BY type, name").map(::investmentOf)
+suspend fun listVehicles(db: Db) = db.all("SELECT * FROM vehicles WHERE deleted = 0 ORDER BY created_at").map(::vehicleOf)
+
+/** The vehicle this payee was last for, to offer on the next entry. Null for a new payee. */
+suspend fun vehicleHint(db: Db, merchant: String): String? = if (merchant.isBlank()) null else db.first(
+  """SELECT t.vehicle_id AS id FROM transactions t JOIN vehicles v ON v.id = t.vehicle_id AND v.deleted = 0
+     WHERE t.deleted = 0 AND lower(t.merchant) = lower(?) ORDER BY t.date DESC LIMIT 1""",
+  listOf(merchant.trim()),
+)?.str("id")
+
 suspend fun listInvestmentEntries(db: Db, investmentId: String) =
   db.all("SELECT * FROM investment_entries WHERE deleted = 0 AND investment_id = ? ORDER BY date DESC", listOf(investmentId)).map(::investmentEntryOf)
 
@@ -169,7 +179,7 @@ data class TxnRow(
 }
 
 suspend fun listTransactions(
-  db: Db, from: Long? = null, to: Long? = null, accountId: String? = null, search: String? = null, tag: String? = null, limit: Int = 500,
+  db: Db, from: Long? = null, to: Long? = null, accountId: String? = null, search: String? = null, tag: String? = null, limit: Int = 500, vehicleId: String? = null,
 ): List<TxnRow> {
   val where = mutableListOf("t.deleted = 0")
   val params = mutableListOf<Any?>()
@@ -181,6 +191,7 @@ suspend fun listTransactions(
     repeat(5) { params += "%$search%" }
   }
   if (!tag.isNullOrEmpty()) { where += HAS_TAG; params += tag }
+  if (!vehicleId.isNullOrEmpty()) { where += "t.vehicle_id = ?"; params += vehicleId }
   params += limit
   return db.all(
     """SELECT t.*, COALESCE(a.name, ia.name) AS account_name, COALESCE(ta.name, ita.name) AS to_account_name,
@@ -200,8 +211,11 @@ suspend fun listTransactions(
   }
 }
 
-/** Balance per account id. Assets: opening + in − out. Liabilities: outstanding = opening + spends − payments. */
-suspend fun accountBalances(db: Db): Map<String, Double> = db.all(
+/**
+ * Balance per account id. Assets: opening + in − out. Liabilities: outstanding = opening + spends − payments.
+ * Entries before an account's opening date are already in its opening balance. `before`: as it stood then.
+ */
+suspend fun accountBalances(db: Db, before: Long = Long.MAX_VALUE): Map<String, Double> = db.all(
   """SELECT a.id, a.type, a.opening_balance,
        COALESCE((SELECT SUM(CASE
           WHEN t.type = 'income' AND t.account_id = a.id THEN t.amount
@@ -209,9 +223,15 @@ suspend fun accountBalances(db: Db): Map<String, Double> = db.all(
           WHEN t.type = 'transfer' AND t.account_id = a.id THEN -t.amount
           WHEN t.type = 'transfer' AND t.to_account_id = a.id THEN t.amount
           ELSE 0 END)
-        FROM transactions t WHERE t.deleted = 0 AND (t.account_id = a.id OR t.to_account_id = a.id)), 0) AS flow
-     FROM accounts a WHERE a.deleted = 0"""
+        FROM transactions t WHERE t.deleted = 0 AND t.date < ? AND (a.opening_date IS NULL OR t.date >= a.opening_date)
+          AND (t.account_id = a.id OR t.to_account_id = a.id)), 0) AS flow
+     FROM accounts a WHERE a.deleted = 0""",
+  listOf(before),
 ).associate { it.str("id")!! to balanceOf(it.str("type")!!, it.dbl("opening_balance") ?: 0.0, it.dbl("flow") ?: 0.0) }
+
+/** Entries of an account from before `date`: the ones an opening date leaves out of its balance. */
+suspend fun entriesBefore(db: Db, accountId: String, date: Long): Int =
+  db.first("SELECT COUNT(*) AS n FROM transactions WHERE deleted = 0 AND date < ? AND (account_id = ? OR to_account_id = ?)", listOf(date, accountId, accountId))?.int("n") ?: 0
 
 suspend fun getSetting(db: Db, key: String): String? = db.first("SELECT value FROM settings WHERE key = ?", listOf(key))?.str("value")
 

@@ -1,5 +1,7 @@
 package com.pettagam.app.components
 
+import com.pettagam.app.ui.Sheet
+import com.pettagam.app.ui.rememberSheetRef
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -84,6 +86,7 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
   var target by rememberSaveable { mutableStateOf("12") }
   var showAll by rememberSaveable { mutableStateOf(false) }
   var busy by remember { mutableStateOf(false) }
+  val record = rememberSheetRef()
 
   if (plan == null || s == null) {
     Card {
@@ -135,6 +138,7 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         paidAmt = ""
         prizeAmt = ""
         won = false
+        record.dismiss()
       } finally {
         busy = false
       }
@@ -177,14 +181,14 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         variant = Variant.Small,
       )
     }
+    Button("Record a month", { month = ""; record.present() }, fullWidth = true, icon = "plus")
     Text(
       "${money(plan.sub)} subscription − dividend + ${money(jsRound(plan.gstPerMember).toDouble())} GST share. Commission ${money(plan.commission)} a month. Future months assume the average of your last 3 recorded discounts.",
       variant = Variant.Small,
     )
   }
 
-  Card(gap = 12.dp) {
-    Text("Record a month", variant = Variant.Heading)
+  Sheet(record, "Record a month", scrollable = true, full = true, footer = { Button(if (isPaid) "Update month $m" else "Save month $m", { saveMonth() }, loading = busy, fullWidth = true) }) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Field("Month", month, { month = it }, Modifier.width(90.dp), keyboard = KeyboardType.Number, placeholder = (s.next?.m ?: plan.months).toString())
       Field(
@@ -208,7 +212,6 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         )
       }
     }
-    Button(if (isPaid) "Update month $m" else "Save month $m", { saveMonth() }, size = ButtonSize.Sm, loading = busy, fullWidth = true)
   }
 
   if (canBid) {
@@ -246,7 +249,7 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
     shown.forEachIndexed { i, x ->
       if (i > 0) Divider()
       Row(
-        Modifier.fillMaxWidth().tap("Load month ${x.m} into Record a month") { month = x.m.toString() }.padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().tap("Record month ${x.m}") { month = x.m.toString(); record.present() }.padding(vertical = 8.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
       ) {
         Text(x.m.toString(), Modifier.width(34.dp), weight = 500)

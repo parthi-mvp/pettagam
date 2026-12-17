@@ -1,132 +1,122 @@
 package com.pettagam.app.screens
 
-import androidx.compose.foundation.layout.fillMaxWidth
+import com.pettagam.app.ui.pressable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
-import com.pettagam.app.components.SplitBar
-import com.pettagam.app.components.TickGauge
-import com.pettagam.app.ui.Headline
-import com.pettagam.app.ui.Reading
-import com.pettagam.app.ui.Tone
+import androidx.compose.foundation.layout.fillMaxWidth
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextAlign
 import com.pettagam.app.App
 import com.pettagam.app.ai.aiExplainInvestment
-import com.pettagam.app.components.AccountPicker
 import com.pettagam.app.components.AiNote
 import com.pettagam.app.components.ChitPanel
-import com.pettagam.app.db.EntryInput
+import com.pettagam.app.components.Icon
+import com.pettagam.app.components.SplitBar
+import com.pettagam.app.components.TickGauge
 import com.pettagam.app.db.INVESTMENT_TYPE_LABELS
+import com.pettagam.app.db.Investment
 import com.pettagam.app.db.InvestmentEntry
 import com.pettagam.app.db.deleteEntry
 import com.pettagam.app.db.deleteInvestment
 import com.pettagam.app.db.getInvestment
+import com.pettagam.app.db.hasKnownValue
 import com.pettagam.app.db.holdingOf
 import com.pettagam.app.db.listAccounts
 import com.pettagam.app.db.listInvestmentEntries
+import com.pettagam.app.db.recordIncome
 import com.pettagam.app.db.returnOf
-import com.pettagam.app.db.saveEntry
+import com.pettagam.app.db.save
 import com.pettagam.app.db.useLiveQuery
 import com.pettagam.app.invest.hasLivePrice
+import com.pettagam.app.invest.pricedByKite
 import com.pettagam.app.invest.refreshPrices
 import com.pettagam.app.lib.CashFlow
 import com.pettagam.app.lib.EVERY_LABEL
 import com.pettagam.app.lib.Flow
 import com.pettagam.app.lib.PAYOUTS
+import com.pettagam.app.lib.Schedule
+import com.pettagam.app.lib.UNIT_KINDS
 import com.pettagam.app.lib.addMonths
+import com.pettagam.app.lib.calendarOf
 import com.pettagam.app.lib.compoundingFor
 import com.pettagam.app.lib.dateLabel
-import com.pettagam.app.lib.defaultInflowKind
+import com.pettagam.app.lib.dayMonth
 import com.pettagam.app.lib.dueDates
 import com.pettagam.app.lib.haptic
+import com.pettagam.app.lib.incomeOf
+import com.pettagam.app.lib.isInsurance
+import com.pettagam.app.lib.kindLabel
 import com.pettagam.app.lib.maturityValue
+import com.pettagam.app.lib.missedIncome
 import com.pettagam.app.lib.money
 import com.pettagam.app.lib.nextDue
-import com.pettagam.app.lib.parseDate
+import com.pettagam.app.lib.officialRate
 import com.pettagam.app.lib.parseDetails
 import com.pettagam.app.lib.pct
+import com.pettagam.app.lib.rateBook
+import com.pettagam.app.lib.returnIfKept
+import com.pettagam.app.lib.scheduleOf
 import com.pettagam.app.lib.taxSaverOf
 import com.pettagam.app.lib.toFixed
-import com.pettagam.app.lib.toInputDate
-import com.pettagam.app.lib.scheduleOf
+import com.pettagam.app.lib.totalPayments
 import com.pettagam.app.lib.usesGrams
 import com.pettagam.app.lib.usesUnits
 import com.pettagam.app.nav.Params
 import com.pettagam.app.nav.StackOptions
 import com.pettagam.app.nav.router
+import com.pettagam.app.theme.FontFigures
 import com.pettagam.app.theme.theme
 import com.pettagam.app.ui.Button
 import com.pettagam.app.ui.ButtonSize
 import com.pettagam.app.ui.ButtonVariant
 import com.pettagam.app.ui.Card
-import com.pettagam.app.ui.Chips
-import com.pettagam.app.ui.Choice
-import com.pettagam.app.ui.DateField
+import com.pettagam.app.ui.CardVariant
 import com.pettagam.app.ui.DialogButton
 import com.pettagam.app.ui.Divider
-import com.pettagam.app.ui.Field
 import com.pettagam.app.ui.ListRow
+import com.pettagam.app.ui.Panel
+import com.pettagam.app.ui.Reading
 import com.pettagam.app.ui.Screen
-import com.pettagam.app.ui.SegmentedControl
-import com.pettagam.app.ui.SwitchRow
+import com.pettagam.app.ui.SectionTitle
 import com.pettagam.app.ui.Text
+import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
 import com.pettagam.app.ui.dialog
+import com.pettagam.app.ui.rememberSheetRef
+import com.pettagam.app.ui.tap
 import com.pettagam.app.ui.toast
-import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.roundToLong
 
-private val KINDS = listOf(
-  Choice("buy", "Buy"),
-  Choice("contribution", "Installment / SIP"),
-  Choice("sell", "Sell / Redeem"),
-  Choice("payout", "Maturity / payout"),
-  Choice("dividend", "Dividend"),
-  Choice("interest", "Interest"),
-)
-private val LABEL: Map<String, String> = KINDS.associate { it.value to it.label } + ("valuation" to "Value update")
-private val MONEY_IN = listOf("buy", "contribution")
-
-/** JS `Number(s.replace(/,/g, ''))` for a non-blank field (NaN for junk), null when blank. */
-private fun num(s: String): Double? = if (s.isBlank()) null else s.replace(",", "").trim().toDoubleOrNull() ?: Double.NaN
 /** JS truthiness of a number. */
 private fun Double?.truthy() = this != null && this != 0.0 && !isNaN()
-/** JS String(n). */
-private fun str(n: Double) = java.math.BigDecimal.valueOf(n).stripTrailingZeros().toPlainString()
-/** JS `+n.toFixed(4)`. */
-private fun fix4(n: Double) = str(toFixed(n, 4).toDouble())
 
+/** One investment: what it's worth, what's waiting, the figures behind it, its dates, and every entry. Changes happen in sheets. */
 @Composable
 fun InvestmentDetailScreen(p: Params) {
   val id = p["id"] ?: ""
   val inv = useLiveQuery(listOf("investments"), id) { d -> getInvestment(d, id) }.data
   val entries = useLiveQuery(listOf("investment_entries"), id) { d -> listInvestmentEntries(d, id) }.data
   val accounts = useLiveQuery(listOf("accounts")) { d -> listAccounts(d) }.data
-
-  // Value update
-  var value by rememberSaveable { mutableStateOf("") }
-  var per by rememberSaveable { mutableStateOf("unit") }
-  // Entry form (add, or edit the one tapped in History)
-  // The id survives rotation with the rest of the form, so an edit never turns into a second, new entry.
-  var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-  var kind by rememberSaveable { mutableStateOf<String?>(null) }
-  var amount by rememberSaveable { mutableStateOf("") }
-  var units by rememberSaveable { mutableStateOf("") }
-  var date by rememberSaveable { mutableStateOf(toInputDate(System.currentTimeMillis())) }
-  var linked by rememberSaveable { mutableStateOf(false) }
-  var accountId by rememberSaveable { mutableStateOf<String?>(null) }
-  var busy by remember { mutableStateOf(false) }
+  val entrySheet = rememberSheetRef()
+  val valueSheet = rememberSheetRef()
+  var editing by remember { mutableStateOf<InvestmentEntry?>(null) }
   var refreshing by remember { mutableStateOf(false) }
   val now = remember { System.currentTimeMillis() }
 
@@ -136,104 +126,23 @@ fun InvestmentDetailScreen(p: Params) {
   }
 
   val list = entries ?: emptyList()
-  val editing = editingId?.let { eid -> list.find { it.id == eid } }
   val isChit = inv.type == "chit"
+  val policy = isInsurance(inv.type)
   val unitType = usesUnits(inv.type)
   val unitWord = if (usesGrams(inv.type)) "gram" else "unit"
   val unitShort = if (usesGrams(inv.type)) "g" else "units"
   val h = holdingOf(inv, list, now)
   val unrealised = h.value - h.invested
   val live = hasLivePrice(inv)
-  val activeKind = kind ?: defaultInflowKind(inv.type)
   fun accountName(aid: String?) = accounts?.find { it.id == aid }?.name
 
-  fun resetForm() {
-    editingId = null
-    kind = null
-    amount = ""
-    units = ""
-    date = toInputDate(System.currentTimeMillis())
-    linked = false
-    accountId = null
-  }
-
-  fun startEdit(e: InvestmentEntry) {
-    if (e.kind == "valuation") {
-      return dialog(
-        "Value update", "${money(e.amount, true)} on ${dateLabel(e.date)}",
-        listOf(DialogButton("Keep", "cancel"), DialogButton("Delete", "destructive") { App.scope.launch { deleteEntry(App.db, e) } }),
-      )
-    }
-    haptic.selection()
-    editingId = e.id
-    kind = e.kind
-    amount = str(e.amount)
-    units = if (e.units.truthy()) str(e.units!!) else ""
-    date = toInputDate(e.date)
-    linked = e.accountId != null && e.accountId != ""
-    accountId = e.accountId
-  }
-
-  fun submit() {
-    val amt = num(amount)
-    val u = num(units)
-    val whenMs = parseDate(date)
-    if (!amt.truthy() || !(amt!! > 0 && amt < 1e12)) return dialog("Enter an amount")
-    if (u != null && !(u > 0 && u < 1e12)) return dialog("${if (usesGrams(inv.type)) "Grams" else "Units"} should be a positive number")
-    if (whenMs == null) return dialog("Pick a valid date")
-    if (unitType && activeKind == "sell" && h.units.truthy() && !u.truthy()) {
-      return dialog("How many ${unitWord}s did you sell?", "Needed to work out the cost of what you sold and the profit on it.")
-    }
-    if (linked && accountId == null) return dialog(if (activeKind in MONEY_IN) "Pick the account you paid from" else "Pick the account it went into")
-    val ed = editing
-    busy = true
-    App.scope.launch {
-      try {
-        saveEntry(
-          App.db, inv,
-          EntryInput(
-            id = ed?.id, kind = activeKind, date = whenMs, amount = amt!!, units = if (unitType) u else null, note = ed?.note,
-            accountId = if (linked) accountId else null,
-          ),
-        )
-        haptic.success()
-        toast.success(if (ed != null) "Entry updated" else "Entry added", if (linked) "Also recorded in ${accountName(accountId)}" else null)
-        resetForm()
-      } finally {
-        busy = false
-      }
-    }
-  }
-
-  fun removeEditing() = dialog(
-    "Delete entry?",
-    if (editing?.txnId != null) "Its entry in your account goes too (an imported bank SMS stays, as a normal transaction)." else null,
-    listOf(
-      DialogButton("Cancel", "cancel"),
-      DialogButton("Delete", "destructive") {
-        editing?.let { e ->
-          App.scope.launch {
-            deleteEntry(App.db, e)
-            resetForm()
-          }
-        }
-      },
-    ),
-  )
-
-  fun updateValue() {
-    val n = num(value)
-    if (!n.truthy() || !(n!! > 0 && n < 1e12)) return dialog(if (per == "unit" && unitType) "Enter the price per $unitWord" else "Enter the value")
-    val hu = h.units
-    val byUnit = unitType && per == "unit" && hu.truthy()
-    App.scope.launch {
-      saveEntry(
-        App.db, inv,
-        EntryInput(kind = "valuation", date = System.currentTimeMillis(), amount = if (byUnit) n!! * hu!! else n!!, units = if (unitType) hu else null, note = null, accountId = null),
-      )
-      haptic.success()
-      value = ""
-    }
+  fun openEntry(e: InvestmentEntry?) {
+    if (e?.kind == "valuation") return dialog(
+      "Value update", "${money(e.amount, true)} on ${dateLabel(e.date)}",
+      listOf(DialogButton("Keep", "cancel"), DialogButton("Delete", "destructive") { App.scope.launch { deleteEntry(App.db, e) } }),
+    )
+    editing = e
+    entrySheet.present()
   }
 
   fun refresh() {
@@ -267,161 +176,250 @@ fun InvestmentDetailScreen(p: Params) {
   // Estimated value at maturity, for deposits that compound: today's money plus installments still to come.
   val md = inv.maturityDate
   val rate = inv.interestRate
+  val book = rateBook(inv.type, rate, plan.rateFrom)
+  val income = plan.income
+  val incomeName = incomeOf(inv.type)?.label ?: "Income"
+  val missed = if (income == null || entries == null) emptyList() else missedIncome(income, list.filter { it.kind == "interest" || it.kind == "dividend" }.map { it.date }, now)
   val atMaturity =
-    if (!isChit && md != null && md != 0L && md > now && rate != null && rate != 0.0 && comp != null && comp != "none") {
+    if (!isChit && md != null && md != 0L && md > now && (book != null || (rate != null && rate != 0.0 && comp != null && comp != "none"))) {
       maturityValue(
-        list.map { Flow(it.kind, it.date, it.amount, it.units) }, rate = rate, compounding = comp, maturity = md,
+        list.map { Flow(it.kind, it.date, it.amount, it.units) }, rate = rate ?: 0.0, compounding = comp ?: "none", maturity = md, book = book,
         upcoming = if (schedule != null) dueDates(schedule, now, md - 1).map { CashFlow(schedule.amount, it) } else emptyList(),
       )
     } else null
+  // What the papers say it pays beats an estimate, and tells the return if it's kept to the end.
+  val pays = plan.maturityAmount?.takeIf { !isChit && md != null && md > now }
+  val kept = if (pays == null) null else returnIfKept(
+    list.map { Flow(it.kind, it.date, it.amount, it.units) }, if (schedule != null) dueDates(schedule, now, md!! - 1).map { CashFlow(schedule.amount, it) } else emptyList(), pays, md!!,
+    if (income != null) dueDates(income, now, md).map { CashFlow(income.amount, it) } else emptyList(),
+  )
   val saver = if (plan.taxSaver == true) taxSaverOf(inv.type) else null
   val ins = list.filter { it.kind == "buy" || it.kind == "contribution" }
   val firstIn = ins.minOfOrNull { it.date }
   val lastIn = ins.maxOfOrNull { it.date } ?: 0L
-  val lockLine = when {
-    saver == null -> null
-    // No start date and no entries: there's nothing to count the lock-in from.
-    inv.type == "fd" -> (inv.startDate?.takeIf { it != 0L } ?: firstIn)?.let { "Tax-saver: locked until ${dateLabel(addMonths(it, 60))}" }
-    lastIn != 0L && firstIn != null ->
-      "ELSS: each installment is locked for 3 years. The first frees on ${dateLabel(addMonths(firstIn, 36))}, the latest on ${dateLabel(addMonths(lastIn, 36))}"
-    else -> null
+  val began = inv.startDate?.takeIf { it != 0L } ?: firstIn
+  val hu = h.units
+
+  // What goes in, what comes out, and until when it's locked: a label and its value each.
+  val planned = buildList {
+    if (schedule != null && kindOfPlan != null) {
+      add(kindOfPlan.label to "${money(schedule.amount)} ${EVERY_LABEL[schedule.every]?.lowercase()}")
+      add("Next one" to (nextDue(schedule, now)?.let(::dateLabel) ?: "All paid"))
+      schedule.last?.let { last ->
+        val left = dueDates(schedule, now, last).size
+        val total = totalPayments(schedule, began ?: schedule.next)
+        if (left > 0) add(if (total == ins.size + left) "Paid so far" to "${ins.size} of $total" else "Still to pay" to "$left")
+        add("Last one" to dateLabel(last))
+      }
+    }
+    if (income != null) {
+      add("Pays you" to "${money(income.amount, income.amount % 1 != 0.0)} ${EVERY_LABEL[income.every]?.lowercase()}")
+      add("Next ${incomeName.lowercase()}" to (nextDue(income, now)?.let(::dateLabel) ?: "All paid"))
+    } else if (!plan.payout.isNullOrEmpty() && plan.payout != "cumulative") add("Interest paid" to (PAYOUTS.find { it.value == plan.payout }?.label ?: ""))
+    when {
+      inv.type == "ulip" -> began?.let { addMonths(it, 60) }?.let { if (it > now) add("Locked until" to dateLabel(it)) }
+      saver == null -> Unit
+      // No start date and no entries: there's nothing to count the lock-in from.
+      inv.type == "fd" -> began?.let { add("Tax-saver, locked until" to dateLabel(addMonths(it, 60))) }
+      firstIn != null -> { add("ELSS, first unlocks" to dateLabel(addMonths(firstIn, 36))); if (lastIn != firstIn) add("Latest unlocks" to dateLabel(addMonths(lastIn, 36))) }
+    }
   }
-  val facts = listOfNotNull(
-    if (schedule != null && kindOfPlan != null) "${kindOfPlan.label} ${money(schedule.amount)} ${EVERY_LABEL[schedule.every]?.lowercase()} · next ${dateLabel(nextDue(schedule, now))}" else null,
-    if (!plan.payout.isNullOrEmpty() && plan.payout != "cumulative") "Interest paid out ${PAYOUTS.find { it.value == plan.payout }?.label?.lowercase()}" else null,
-    if (!plan.purity.isNullOrEmpty()) "${plan.purity} gold" else null,
-    lockLine,
-  )
+  val incomeTotal = if (policy) "Paid to you" else if (inv.type == "real_estate") "Rent received" else if (inv.type == "nps" || inv.type == "apy") "Pension received" else if (list.none { it.kind == "dividend" }) "Interest received" else "Dividends"
   val basisLine = when (h.basis) {
-    "price" -> "${if (live) "Market price" else "Price"} ${money(h.price!!, true)} a $unitWord${if (h.asOf.let { it != null && it != 0L }) " · ${dateLabel(h.asOf!!)}" else ""}"
-    "rate" -> "Estimated at ${str(rate ?: 0.0)}% a year, compounded $comp${if (md != null && md != 0L && md < now) ", to maturity" else ""}"
+    "price" -> "${if (live) "Market price" else "At"} ${money(h.price!!, true)} a $unitWord${if (h.asOf.let { it != null && it != 0L }) ", ${dateLabel(h.asOf!!)}" else ""}"
+    "rate" -> if (book != null) "Estimated at each year’s official rate, ${plainNumber(book.at(now))}% now, credited every March" + (if (rate != null && rate != officialRate(inv.type)) " (with the rate you entered)" else "")
+    else "Estimated at ${plainNumber(rate ?: 0.0)}% a year, compounded $comp${if (md != null && md != 0L && md < now) ", to maturity" else ""}"
     "valuation" -> "Value you entered on ${dateLabel(h.asOf!!)}, plus money in and out since"
-    else -> "Same as invested: add a value update when it changes"
+    else -> if (pays != null) "This is what you’ve paid in. It pays ${money(pays)} only at maturity; stopping early usually pays less."
+    else if (policy) "This is what you’ve paid in, not what it would fetch today. Stopping early usually pays less." else if (income != null) "Your money stays the same; the ${incomeName.lowercase()} is paid to you." else "This is what you’ve put in. Update the value when it changes."
   }
 
+  EntrySheet(entrySheet, inv, h, editing, accounts ?: emptyList())
+  ValueSheet(valueSheet, inv, h)
+
   Screen {
-    StackOptions(
-      title = inv.name,
-      headerRight = { Button("Edit", { router.push("/investment-form", "id" to inv.id) }, size = ButtonSize.Sm, variant = ButtonVariant.Secondary) },
-    )
-    val kindLine = listOfNotNull(INVESTMENT_TYPE_LABELS[inv.type], inv.institution?.ifEmpty { null }).joinToString(" · ")
-    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
-      if (isChit) {
-        Headline(kindLine, money(inv.currentValue), null, true, if (inv.currentValue > 0) "Installments paid, until you win the prize." else "Prized: the pot has been paid out to you.")
-      } else {
-        Headline(
-          kindLine, money(h.value), "${if (unrealised >= 0) "+" else "−"}${money(abs(unrealised))}", unrealised >= 0,
-          if (h.invested > 0) "${pct(unrealised / h.invested * 100)} overall" else null,
-        )
-        if (h.invested > 0 && unrealised != 0.0) {
-          // Up: what you put in, then the gain on top. Down: what's left of it, then the loss.
-          SplitBar(if (unrealised > 0) listOf(h.invested to theme.primary, unrealised to theme.success) else listOf(h.value to theme.primary, -unrealised to theme.danger))
+    StackOptions(title = inv.name, headerRight = { Button("Edit", { router.push("/investment-form", "id" to inv.id) }, size = ButtonSize.Sm, variant = ButtonVariant.Tinted, icon = "settings") })
+
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+      InvestmentMark(inv)
+      Column(Modifier.weight(1f)) {
+        Text(INVESTMENT_TYPE_LABELS[inv.type] ?: inv.type, weight = 600, maxLines = 1)
+        inv.institution?.ifEmpty { null }?.let { Text(it, variant = Variant.Small, maxLines = 1) }
+      }
+    }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+      Text(money(if (isChit) inv.currentValue else h.value), Modifier.fillMaxWidth(), weight = 600, px = 46, line = 54, letterSpacing = -1.6, family = FontFigures, fit = true)
+      if (!isChit && h.invested > 0 && unrealised != 0.0) {
+        val up = unrealised > 0
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            "${if (up) "+" else "−"}${money(abs(unrealised))}", Modifier.background(if (up) theme.successSoft else theme.dangerSoft, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+            Variant.Small, weight = 600, color = if (up) theme.successFg else theme.dangerFg,
+          )
+          Text("${pct(unrealised / h.invested * 100)} overall", variant = Variant.Small, tabular = true)
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-          Reading("Put in", money(h.invested), Modifier.weight(1f), dot = theme.primary)
-          if (yearly != null) Reading("A year (XIRR)", pct(yearly * 100), Modifier.weight(1f), if (yearly >= 0) theme.success else theme.danger)
-          if (atMaturity.truthy()) Reading("At maturity", "≈${money(atMaturity!!)}", Modifier.weight(1f))
-          if (h.realised != 0.0) Reading("Profit taken", "${if (h.realised >= 0) "+" else "−"}${money(abs(h.realised))}", Modifier.weight(1f), if (h.realised >= 0) theme.success else theme.danger)
-          if (h.income != 0.0) Reading("Dividends", money(h.income), Modifier.weight(1f), theme.success)
-        }
-        Text(basisLine, variant = Variant.Small)
+        // Up: what you put in, then the gain on top. Down: what's left of it, then the loss.
+        SplitBar(if (up) listOf(h.invested to theme.primary, unrealised to theme.success) else listOf(h.value to theme.primary, -unrealised to theme.danger))
+      }
+      Text(if (!isChit) basisLine else if (inv.currentValue > 0) "Installments paid, until you win the prize." else "Prized: the pot has been paid out to you.", variant = Variant.Small)
+    }
+
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), Arrangement.spacedBy(10.dp)) {
+      Button(if (isChit) "Other entry" else "Add entry", { openEntry(null) }, Modifier.weight(1f), icon = "plus", variant = if (isChit) ButtonVariant.Secondary else ButtonVariant.Primary)
+      if (!isChit) when {
+        pricedByKite(inv) -> Button("Open Kite", { router.push("/settings/kite") }, Modifier.weight(1f), ButtonVariant.Secondary)
+        live -> Button("Check price", { refresh() }, Modifier.weight(1f), ButtonVariant.Secondary, loading = refreshing)
+        else -> Button(if (h.basis == "rate") "Correct value" else "Update value", { valueSheet.present() }, Modifier.weight(1f), ButtonVariant.Secondary)
       }
     }
 
-    // From the first rupee to maturity, with today's place on the way.
-    val began = inv.startDate?.takeIf { it != 0L } ?: firstIn
-    val hu = h.units
-    if ((md != null && md != 0L) || facts.isNotEmpty() || (!isChit && hu != null)) Card(gap = 10.dp) {
-      if (md != null && md != 0L) {
-        if (began != null && md > began) {
+    if (income != null && missed.isNotEmpty()) Waiting(inv, income, incomeName, missed, now)
+
+    if (isChit) ChitPanel(inv, list)
+
+    // The figures behind the value, two to a row.
+    val figures = buildList<Triple<String, String, Color?>> {
+      if (isChit) return@buildList
+      if (unrealised != 0.0) add(Triple("Put in", money(h.invested), null)) // else it's the headline
+      if (h.income != 0.0) add(Triple(incomeTotal, money(h.income), theme.success))
+      if (yearly != null && hasKnownValue(inv.type, list) && (h.basis != "cost" || h.realised != 0.0 || h.income != 0.0)) add(Triple("Return a year", pct(yearly * 100), if (yearly >= 0) theme.success else theme.danger))
+      if (h.realised != 0.0) add(Triple("Profit taken", "${if (h.realised >= 0) "+" else "−"}${money(abs(h.realised))}", if (h.realised >= 0) theme.success else theme.danger))
+      if (hu != null) {
+        add(Triple(if (unitWord == "gram") "Weight" else "Holding", "${fix4(hu)} $unitShort", null))
+        if (hu > 0 && h.invested > 0) add(Triple("Average cost", money(h.invested / hu, true), null))
+      }
+      if (pays != null) add(Triple("Pays at maturity", money(pays), null)) else if (atMaturity.truthy()) add(Triple("At maturity, about", money(atMaturity!!), null))
+      if (kept != null) add(Triple("If kept to maturity", "${toFixed(kept * 100, 1)}% a year", null))
+    }
+    if (figures.isNotEmpty()) Panel(gap = 16.dp) {
+      for (pair in figures.chunked(2)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+        for ((label, value, color) in pair) Reading(label, value, Modifier.weight(1f), color)
+        if (pair.size == 1) Box(Modifier.weight(1f))
+      }
+      if (kept != null && h.income > 0 && income == null) Text("The return doesn’t count payouts still to come.", variant = Variant.Caption)
+    }
+
+    val matures = md != null && md != 0L
+    if (matures || planned.isNotEmpty()) {
+      SectionTitle(if (schedule != null || income != null) "Payments and dates" else "Dates", Modifier.padding(top = 10.dp))
+      Panel(gap = 4.dp) {
+        // From the first rupee to maturity, with today's place on the way.
+        if (matures && began != null && md!! > began) {
           TickGauge((now - began).toDouble() / (md - began), theme.brass)
-          Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text(dateLabel(began), variant = Variant.Caption)
+          Row(Modifier.fillMaxWidth().padding(bottom = if (planned.isEmpty()) 0.dp else 8.dp), Arrangement.SpaceBetween) {
+            Text("Started ${dateLabel(began)}", variant = Variant.Caption)
             Text("${if (md < now) "Matured" else "Matures"} ${dateLabel(md)}", variant = Variant.Caption, weight = 500, tone = Tone.Default)
           }
-        } else Text("${if (md < now) "Matured" else "Matures"} ${dateLabel(md)}", variant = Variant.Small)
+        } else if (matures) Line(if (md!! < now) "Matured" else "Matures", dateLabel(md))
+        planned.forEachIndexed { i, (label, value) -> if (i > 0 || matures) Divider(); Line(label, value) }
       }
-      if (!isChit && hu != null) Text(
-        "Holding ${fix4(hu)} $unitShort${if (hu > 0 && h.invested > 0) " · average cost ${money(h.invested / hu, true)}" else ""}", variant = Variant.Small, tabular = true,
-      )
-      for (f in facts) Text(f, variant = Variant.Small)
+    }
+
+    val about = listOfNotNull(plan.purity?.ifEmpty { null }?.let { "Purity" to it }) + plan.info
+    if (about.isNotEmpty() || !inv.notes.isNullOrBlank()) {
+      SectionTitle("Key details", Modifier.padding(top = 10.dp))
+      Panel(gap = 4.dp) {
+        about.forEachIndexed { i, (label, value) -> if (i > 0) Divider(); Line(label, value) }
+        if (!inv.notes.isNullOrBlank()) { if (about.isNotEmpty()) Divider(); Text(inv.notes, Modifier.padding(vertical = 8.dp), Variant.Small) }
+      }
     }
 
     AiNote("Explain this investment") { aiExplainInvestment(inv, list) }
 
-    if (isChit) ChitPanel(inv, list)
+    History(inv, list, unitShort, ::accountName) { openEntry(it) }
 
-    if (!isChit && live) {
-      Card {
-        Text("Market price", variant = Variant.Heading)
-        Text("Updated on its own when you open the app (fund NAVs once a day).", variant = Variant.Small)
-        Button(if (refreshing) "Checking…" else "Check now", { refresh() }, size = ButtonSize.Sm, variant = ButtonVariant.Secondary, enabled = !refreshing, fullWidth = true)
-      }
+    Box(Modifier.fillMaxWidth().tap { removeInvestment() }.padding(vertical = 14.dp), Alignment.Center) { Text("Delete investment", variant = Variant.Label, tone = Tone.Danger) }
+  }
+}
+
+/** A label and its value on one line; a long value wraps on its own side. */
+@Composable
+private fun Line(label: String, value: String) = Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+  Text(label, Modifier.weight(1f), Variant.Small)
+  Text(value, Modifier.weight(1.2f), weight = 500, tone = Tone.Default, align = TextAlign.End, tabular = true)
+}
+
+/** Regular income whose day has come and that has no entry yet. */
+@Composable
+private fun Waiting(inv: Investment, income: Schedule, name: String, missed: List<Long>, now: Long) {
+  fun add(days: List<Long>) = App.scope.launch {
+    val n = days.count { recordIncome(App.db, inv, it, income.amount) }
+    haptic.success()
+    toast.success(if (days.size == 1) "Added" else "${days.size} added", if (n > 0) "Linked to ${if (n == 1) "its bank entry" else "$n bank entries"}" else null)
+  }
+  Card(variant = CardVariant.Brass, gap = 4.dp) {
+    Text(if (missed.size == 1) "Did this ${name.lowercase()} come?" else "Did these ${missed.size} ${name.lowercase()} payments come?", variant = Variant.Heading)
+    Text("Tap one to add it. If its bank entry is here already, the two are linked.", variant = Variant.Small)
+    for (day in missed.takeLast(4).reversed()) Row(
+      Modifier.fillMaxWidth().pressable(0.985f, "light", label = "Add ${money(income.amount, true)} of ${dateLabel(day)}") { add(listOf(day)) }.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+      Icon("plus", 18, theme.brassFg, 2.2f)
+      Text(dateLabel(day), Modifier.weight(1f), weight = 500)
+      Text(money(income.amount, true), weight = 500, tabular = true)
     }
+    if (missed.size > 4) Text("and ${missed.size - 4} earlier", variant = Variant.Caption)
+    Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(10.dp)) {
+      // "No" starts asking from the next one.
+      Button(if (missed.size == 1) "No" else "None of them", {
+        val from = now + 86_400_000L
+        App.scope.launch { save(App.db, inv.copy(details = parseDetails(inv).apply { this.income = income.copy(next = nextDue(income, from) ?: from) }.toString())) }
+      }, Modifier.weight(1f), ButtonVariant.Secondary, ButtonSize.Sm)
+      if (missed.size > 1) Button("Add all ${missed.size}", { add(missed) }, Modifier.weight(1f), size = ButtonSize.Sm)
+    }
+  }
+}
 
-    if (!isChit && !live) {
-      val hu = h.units
-      val perUnit = unitType && hu.truthy() && per == "unit"
-      Card(gap = 12.dp) {
-        Text(if (h.basis == "rate") "Correct the value" else "Update the value", variant = Variant.Heading)
-        if (h.basis == "rate") Text("It grows on its own at the rate. Enter the value from a statement if it differs.", variant = Variant.Small)
-        if (unitType && hu.truthy()) {
-          SegmentedControl(listOf(Choice("unit", "Price per $unitWord"), Choice("total", "Total value")), per, { per = it })
+/** Entries shown before "Show all": a monthly SIP has hundreds. */
+private const val RECENT = 6
+
+/** Every entry by year, newest first; tap one to change it. */
+@Composable
+private fun History(inv: Investment, list: List<InvestmentEntry>, unitShort: String, accountName: (String?) -> String?, onOpen: (InvestmentEntry) -> Unit) {
+  var all by rememberSaveable { mutableStateOf(false) }
+  SectionTitle("Entries", Modifier.padding(top = 10.dp), detail = if (list.isEmpty()) null else "${list.size}")
+  if (list.isEmpty()) {
+    Panel { Text("Nothing recorded yet. Add what you put in, and the rest is worked out from it.", variant = Variant.Small) }
+    return
+  }
+  val newest = list.sortedByDescending { it.date }
+  val shown = if (all || list.size <= RECENT + 2) newest else newest.take(RECENT)
+  fun yearOf(e: InvestmentEntry) = calendarOf(e.date).get(java.util.Calendar.YEAR)
+  // A yearly premium is one entry a year: headings would only repeat it.
+  val byYear = newest.groupingBy(::yearOf).eachCount().values.any { it > 1 }
+  Panel {
+    for ((year, group) in if (byYear) shown.groupBy(::yearOf) else mapOf(0 to shown)) {
+      // The year's total, over all its entries and not just the ones on screen.
+      val putIn = newest.filter { it.kind in MONEY_IN && yearOf(it) == year }.sumOf { it.amount }
+      if (byYear) Row(Modifier.fillMaxWidth().padding(top = if (year == yearOf(shown[0])) 0.dp else 14.dp, bottom = 2.dp)) {
+        Text("$year", Modifier.weight(1f).semantics { heading() }, Variant.Small, weight = 600, tone = Tone.Default)
+        if (putIn > 0) Text("${money(putIn)} put in", variant = Variant.Caption, tabular = true)
+      }
+      group.forEachIndexed { i, e ->
+        if (i > 0) Divider()
+        val quiet = e.kind == "valuation" || e.kind in UNIT_KINDS
+        val (icon, tint) = when (e.kind) {
+          in MONEY_IN -> "ms:savings" to theme.primary
+          "valuation" -> "ms:edit_note" to theme.fgMuted
+          "bonus" -> "ms:redeem" to theme.fgMuted
+          "split" -> "ms:call_split" to theme.fgMuted
+          "charge" -> "ms:content_cut" to theme.fgMuted
+          else -> "ms:payments" to theme.success
         }
-        val nv = num(value)
-        Field(
-          if (perUnit) "Price per $unitWord today" else "Value today", value, { value = it }, prefix = "₹", keyboard = KeyboardType.Decimal,
-          placeholder = if (perUnit && h.price.truthy()) toFixed(h.price!!, 2) else floor(h.value + 0.5).roundToLong().toString(),
-          hint = if (perUnit && nv.truthy()) "= ${money(nv!! * hu!!, true)} for ${fix4(hu)} $unitShort" else null,
+        ListRow(
+          kindLabel(inv.type, e.kind), icon = icon, iconColor = tint,
+          subtitle = listOfNotNull(
+            if (byYear) dayMonth(e.date, false) else dateLabel(e.date), e.units?.takeIf { it > 0 && e.kind !in UNIT_KINDS }?.let { "${fix4(it)} $unitShort" }, accountName(e.accountId), e.note?.ifEmpty { null },
+          ).joinToString(" · "),
+          right = when (e.kind) {
+            "bonus" -> "+${fix4(e.units ?: 0.0)} free"
+            "split" -> "1 became ${fix4(e.units ?: 1.0)}"
+            "charge" -> "−${fix4(e.units ?: 0.0)} units"
+            else -> (if (quiet || e.kind in MONEY_IN) "" else "+") + money(e.amount, e.amount % 1 != 0.0)
+          },
+          rightColor = if (quiet) theme.fgMuted else if (e.kind in MONEY_IN) theme.fg else theme.success, onPress = { onOpen(e) },
         )
-        Button("Save value", { updateValue() }, size = ButtonSize.Sm, fullWidth = true)
       }
     }
-
-    Card(gap = 12.dp) {
-      Text(if (editing != null) "Edit entry" else if (isChit) "Other entry (corrections)" else "Add entry", variant = Variant.Heading)
-      Chips(KINDS, activeKind, { kind = it })
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Field("Amount", amount, { amount = it }, Modifier.weight(1f), prefix = "₹", keyboard = KeyboardType.Decimal, placeholder = "0")
-        if (unitType && (activeKind in MONEY_IN || activeKind == "sell")) {
-          Field(if (usesGrams(inv.type)) "Grams" else "Units", units, { units = it }, Modifier.weight(1f), keyboard = KeyboardType.Decimal, placeholder = "0")
-        }
-      }
-      DateField("Date", date, { date = it })
-      SwitchRow(
-        if (activeKind in MONEY_IN) "Paid from one of my accounts" else "Received in one of my accounts", linked, { linked = it },
-        description = "Records it in that account too, so its balance is right. Not counted as spending.",
-      )
-      if (linked) AccountPicker(if (activeKind in MONEY_IN) "Paid from" else "Received in", accounts ?: emptyList(), accountId, { accountId = it })
-      Button(if (busy) "Saving…" else if (editing != null) "Save changes" else "Add entry", { submit() }, size = ButtonSize.Sm, enabled = !busy, fullWidth = true)
-      if (editing != null) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button("Cancel", { resetForm() }, Modifier.weight(1f), size = ButtonSize.Sm, variant = ButtonVariant.Secondary, fullWidth = true)
-          Button("Delete", { removeEditing() }, Modifier.weight(1f), size = ButtonSize.Sm, variant = ButtonVariant.Danger, fullWidth = true)
-        }
-      }
-    }
-
-    Card {
-      Text("History", variant = Variant.Heading)
-      if (list.isEmpty()) Text("No entries yet.", variant = Variant.Muted)
-      list.forEachIndexed { i, e ->
-        Column {
-          if (i > 0) Divider()
-          ListRow(
-            LABEL[e.kind] ?: e.kind,
-            subtitle = listOfNotNull(
-              dateLabel(e.date), if (e.units.truthy()) "${fix4(e.units!!)} $unitShort" else null, accountName(e.accountId), e.note?.ifEmpty { null },
-            ).joinToString(" · "),
-            right = money(e.amount, true),
-            rightColor = if (e.kind == "valuation") theme.fgMuted else if (e.kind in MONEY_IN) theme.fg else theme.success,
-            onPress = { startEdit(e) },
-          )
-        }
-      }
-      if (list.isNotEmpty()) Text("Tap an entry to change or delete it.", variant = Variant.Small)
-    }
-
-    Button("Delete investment", { removeInvestment() }, variant = ButtonVariant.Danger, fullWidth = true)
+    if (shown.size < list.size) Button("Show all ${list.size}", { all = true }, Modifier.padding(top = 6.dp), ButtonVariant.Link, ButtonSize.Sm, fullWidth = true)
   }
 }

@@ -198,7 +198,7 @@ fun AiSettings() {
       Fact("lock", "#12A150", "The key stays in this phone’s keychain and is never synced.")
       Fact(
         "ms:shield", "#1D6FE0",
-        "Only what a feature needs is sent to your provider: SMS (only if you turn that on, with personal details masked), text you type or bill photos you pick, " +
+        "Only what a feature needs is sent to your provider: SMS (only if you turn that on, with personal details masked), the text of statements you pick (account numbers and your address masked), text you type, bill photos, and files or photos you give the assistant (photos go as they are), " +
           "merchant names when tidying, and totals, merchant names, balances, bills, investment and goal details for summaries and questions.",
       )
       Fact("ms:mic", "#7A5AF8", "When you talk to it, your phone’s speech service turns your voice into text.")

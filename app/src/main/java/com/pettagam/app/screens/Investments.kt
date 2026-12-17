@@ -40,6 +40,7 @@ import com.pettagam.app.db.INVESTMENT_TYPE_LABELS
 import com.pettagam.app.db.Investment
 import com.pettagam.app.db.InvestmentEntry
 import com.pettagam.app.db.dbl
+import com.pettagam.app.db.hasKnownValue
 import com.pettagam.app.db.listInvestments
 import com.pettagam.app.db.long
 import com.pettagam.app.db.returnOf
@@ -91,14 +92,15 @@ fun InvestmentsScreen() {
   val value = items.sumOf { it.currentValue }
   val invested = items.sumOf { investedOf(it) }
   val gain = value - invested
-  // Whole-portfolio XIRR: every entry of every holding (chits aside, they have their own maths) and today's value.
+  // Whole-portfolio XIRR: every entry of every holding (chits aside, they have their own maths, and policies whose value isn't known) and today's value.
   val allEntries = useLiveQuery(listOf("investments", "investment_entries"), keep = "invest.entries") { d ->
     d.all(
-      """SELECT e.kind, e.amount, e.date FROM investment_entries e JOIN investments i ON i.id = e.investment_id
+      """SELECT e.investment_id, e.kind, e.amount, e.date FROM investment_entries e JOIN investments i ON i.id = e.investment_id
          WHERE e.deleted = 0 AND i.deleted = 0 AND i.type != 'chit'""",
-    ).map { InvestmentEntry(investmentId = "", kind = it.str("kind") ?: "buy", date = it.long("date") ?: 0, amount = it.dbl("amount") ?: 0.0) }
-  }.data
-  val yearly = if (allEntries != null) returnOf(allEntries, items.filter { it.type != "chit" }.sumOf { it.currentValue }, now) else null
+    ).map { InvestmentEntry(investmentId = it.str("investment_id") ?: "", kind = it.str("kind") ?: "buy", date = it.long("date") ?: 0, amount = it.dbl("amount") ?: 0.0) }
+  }.data?.groupBy { it.investmentId }
+  val counted = items.filter { it.type != "chit" && hasKnownValue(it.type, allEntries?.get(it.id).orEmpty()) }
+  val yearly = if (allEntries != null) returnOf(counted.flatMap { allEntries[it.id].orEmpty() }, counted.sumOf { it.currentValue }, now) else null
 
   // Types by value, biggest first; each keeps one colour for the bar, legend and section.
   val types = items.map { it.type }.distinct()
@@ -178,7 +180,7 @@ fun InvestmentsScreen() {
               ).joinToString(" · ")
               if (idx > 0) Divider()
               ListRow(
-                i.name, leading = { Leading(i) }, subtitle = sub.ifEmpty { null }, right = money(i.currentValue),
+                i.name, leading = { InvestmentMark(i) }, subtitle = sub.ifEmpty { null }, right = money(i.currentValue),
                 rightSub = if (showGain) pct(gi / i.investedAmount * 100) else if (prized) "Prized" else null,
                 rightSubColor = if (showGain && gi != 0.0) (if (gi > 0) theme.success else theme.danger) else null,
                 onPress = { router.push("/investment/${i.id}") },
@@ -193,7 +195,7 @@ fun InvestmentsScreen() {
 
 /** The bank's logo for deposits at a known bank (an SBI FD), else the type's icon. */
 @Composable
-private fun Leading(inv: Investment) {
+internal fun InvestmentMark(inv: Investment) {
   val icon = ICON[inv.type] ?: "trend"
   if (matchBank(inv.institution) != null) BankLogo(institution = inv.institution, fallback = icon) else IconTile(icon, color = INVESTMENT_TYPE_COLOR[inv.type]?.let { hex(it) })
 }
