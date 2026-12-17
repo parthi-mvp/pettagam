@@ -79,7 +79,7 @@ private fun recallDraft(d: EntryDraft): String {
 }
 
 /** An earlier turn as the AI remembers it: a report is recalled by its figures, an entry by whether it was saved. */
-private fun recall(t: ChatTurn): String = if (t.files.isNotEmpty()) "${t.text}\n[Attached then, no longer here: ${t.files.joinToString(", ") { mask(it) ?: "" }}]" else if (t.drafts.isNotEmpty()) "${t.text}\n[Entries prepared: ${t.drafts.joinToString("; ", transform = ::recallDraft)}]" else t.report?.let { r ->
+private fun recall(t: ChatTurn, earlier: List<EntryDraft>): String = if (t.files.isNotEmpty()) "${t.text}\n[Attached then, no longer here: ${t.files.joinToString(", ") { mask(it) ?: "" }}]" else if (t.drafts.isNotEmpty()) "${t.text}\n[Entries prepared: ${t.drafts.joinToString("; ") { "number ${earlier.indexOf(it) + 1}: ${recallDraft(it)}" }}]" else t.report?.let { r ->
   "${t.text}\n[Report shown: ${r.title}, ${r.period}. ${r.figures.joinToString("; ") { f -> "${f.label} ${if (f.unit == "money") money(f.value) else enIN(f.value, 0, 1)}" }}]"
 } ?: if (t.cards.isEmpty()) t.text else "${t.text}\n[Cards shown: ${t.cards.joinToString("; ") { c -> "${c.title} ${c.data.text("period") ?: ""} ${c.data.opt("total") ?: ""}".trim() }}]"
 
@@ -103,23 +103,24 @@ internal fun parseAnswer(raw: String): Parsed {
 }
 
 /**
- * `onCorrects`: an entry in this answer replaces the last one prepared before it.
+ * `onCorrects`: entries from earlier answers (their ids) that this one replaces.
  * Answers the last user turn of `history`, looking up what it needs (at most 6 lookups). `onStep` gets a line for
  * the screen before each one. Models without tool calling get the fixed summary of totals, as before.
  */
-suspend fun converse(db: Db, history: List<ChatTurn>, voice: Boolean, onCorrects: () -> Unit = {}, onStep: (String) -> Unit): ChatTurn {
+suspend fun converse(db: Db, history: List<ChatTurn>, voice: Boolean, onCorrects: (Set<String>) -> Unit = {}, onStep: (String) -> Unit): ChatTurn {
   val recent = history.takeLast(12)
   // The newest files stay in view for follow-ups; older ones are only named.
   val source = recent.lastOrNull { it.attached.isNotEmpty() }
   if (Kv.getItem(NO_TOOLS) == modelId()) { if (source != null) throw Exception(NO_FILES); return simple(db, history) }
   val s = useAi.getState()
-  val lookups = Lookups(db, s.transactions, s.transactions && s.notes, files = source != null, justAttached = history.last().attached.isNotEmpty())
+  val earlier = history.flatMap { it.drafts }
+  val lookups = Lookups(db, s.transactions, s.transactions && s.notes, files = source != null, justAttached = history.last().attached.isNotEmpty(), earlier = earlier)
   val messages = JSONArray().put(JSONObject().say("system", systemPrompt(db, voice, s.transactions, source != null)))
   // shortcut: only the last 12 turns go along so the prompt stays small; summarise older ones if long chats matter.
-  for (t in recent) messages.put(if (t === source) JSONObject().put("role", t.role).put("content", withFiles(t.text, t.attached)) else JSONObject().say(t.role, recall(t)))
+  for (t in recent) messages.put(if (t === source) JSONObject().put("role", t.role).put("content", withFiles(t.text, t.attached)) else JSONObject().say(t.role, recall(t, earlier)))
 
   return try {
-    talk(messages, toolSpecs(s.transactions, source != null), lookups, onStep) { complete(it) }.also { if (lookups.correctsEarlier) onCorrects() }
+    talk(messages, toolSpecs(s.transactions, source != null), lookups, onStep) { complete(it) }.also { onCorrects(lookups.replaced) }
   } catch (e: AiHttpException) {
     if (messages.length() > minOf(history.size, 12) + 1 || !refusesTools(e)) throw e // it had already used a lookup
     Kv.setItem(NO_TOOLS, modelId())

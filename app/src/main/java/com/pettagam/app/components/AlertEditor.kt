@@ -46,6 +46,7 @@ import com.pettagam.app.ui.IconTile
 import com.pettagam.app.ui.RadiusCard
 import com.pettagam.app.ui.RowDivider
 import com.pettagam.app.ui.SegmentedControl
+import com.pettagam.app.ui.SwitchRow
 import com.pettagam.app.ui.Text
 import com.pettagam.app.ui.TileGrid
 import com.pettagam.app.ui.Tone
@@ -89,6 +90,10 @@ fun AlertEditor(
       })
     }
     if (c.announced) Text("The bank said it would take this card bill, but sent no alert that it did. Check your account, and untick it if it wasn’t paid.", variant = Variant.Small)
+    if (c.paysCardId != null && !c.announced) SwitchRow(
+      "Paid the ${accounts.find { it.id == c.paysCardId }?.name ?: "card"} bill", true, { onChange { it.copy(paysCardId = null) } },
+      description = "The card got the same amount around this day. Turn this off if it was for something else.",
+    )
     if (c.cardPayment) Text("Card bill payment: saved as a transfer from your bank to this card, not as income.", variant = Variant.Small)
 
     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
@@ -99,7 +104,7 @@ fun AlertEditor(
       AccountStrip(accounts, c.accountId, c.last4, onAccount)
     }
 
-    if (!c.atm) QuickCategories(c, categories, { id -> onChange { it.copy(categoryId = id) } }, onCategoryCreated)
+    if (!c.atm && c.paysCardId == null) QuickCategories(c, categories, { id -> onChange { it.copy(categoryId = id) } }, onCategoryCreated)
 
     FormPanel {
       if (!c.atm) {

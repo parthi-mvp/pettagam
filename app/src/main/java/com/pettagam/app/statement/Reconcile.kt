@@ -9,13 +9,11 @@ import com.pettagam.app.db.isCardLike
 import com.pettagam.app.db.listAccounts
 import com.pettagam.app.db.save
 import com.pettagam.app.db.transactionOf
+import com.pettagam.app.sms.POSTING_MS
 import com.pettagam.app.sms.SmsCandidate
 import com.pettagam.app.sms.paymentMarks
 import com.pettagam.app.sms.statementCandidates
 import kotlin.math.abs
-
-/** Days a payment may take to reach the statement (a card swipe posts 1–3 days later). */
-private const val POSTING_MS = 4 * 86_400_000L
 
 /**
  * Which entry each line is: line index → entry index, each used once. Same amount the same way; a shared UPI / IMPS

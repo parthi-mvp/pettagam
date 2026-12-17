@@ -4,6 +4,7 @@ import android.net.Uri
 import com.pettagam.app.App
 import com.pettagam.app.db.Db
 import com.pettagam.app.db.Investment
+import com.pettagam.app.db.getInvestment
 import com.pettagam.app.db.getSetting
 import com.pettagam.app.db.listInvestments
 import com.pettagam.app.db.recomputeInvested
@@ -119,7 +120,9 @@ fun pricedByKite(inv: Investment) = details(inv).let { it.has("kite") && mfSchem
 /** Whether this investment's price can be looked up. */
 fun hasLivePrice(inv: Investment) = details(inv).let { mfScheme(it) != null || coinId(it) != null || npsScheme(it) != null || it.has("kite") }
 
-internal suspend fun setPrice(db: Db, inv: Investment, price: Double, at: Long) {
+/** Fetching takes a while: the investment is read again, so an edit or a delete made meanwhile stays. */
+internal suspend fun setPrice(db: Db, id: String, price: Double, at: Long, same: (Investment) -> Boolean = { true }) {
+  val inv = getInvestment(db, id)?.takeIf { it.deleted == 0 && same(it) } ?: return
   val link = details(inv)
   if (link.has("livePrice") && link.optDouble("livePrice") == price && link.has("livePriceAt") && link.optLong("livePriceAt") == at) return
   save(db, inv.copy(details = link.put("livePrice", price).put("livePriceAt", at).toString()), silent = true)
@@ -143,7 +146,7 @@ suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
         for (inv in all.filter { mfScheme(details(it)) != null }) {
           val nav = try { fundNav(mfScheme(details(inv))!!) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
           if (nav != null) {
-            setPrice(db, inv, nav.price, nav.at)
+            setPrice(db, inv.id, nav.price, nav.at) { mfScheme(details(it)) == mfScheme(details(inv)) }
             n++
           }
         }
@@ -151,7 +154,7 @@ suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
           val code = npsScheme(details(inv)) ?: continue
           val nav = try { npsNav(code) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
           if (nav != null) {
-            setPrice(db, inv, nav.price, nav.at)
+            setPrice(db, inv.id, nav.price, nav.at) { npsScheme(details(it)) == code }
             n++
           }
         }
@@ -160,7 +163,7 @@ suspend fun refreshPrices(db: Db, force: Boolean = false): Int {
         for (inv in coins) {
           val p = prices[coinId(details(inv))]
           if (p != null) {
-            setPrice(db, inv, p, System.currentTimeMillis())
+            setPrice(db, inv.id, p, System.currentTimeMillis()) { coinId(details(it)) == coinId(details(inv)) }
             n++
           }
         }

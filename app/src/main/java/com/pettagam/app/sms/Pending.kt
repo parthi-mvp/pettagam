@@ -35,7 +35,7 @@ suspend fun pendingSms(db: Db): PendingSms? {
   var out = 0.0
   var inn = 0.0
   for (c in found) {
-    if (c.atm || c.cardPayment) continue
+    if (c.atm || c.cardPayment || c.paysCardId != null) continue
     if (c.type == "expense") out += c.amount else inn += c.amount
   }
   return PendingSms(found.size, out, inn, cursor == 0L)

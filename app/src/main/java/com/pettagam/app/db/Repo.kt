@@ -1,6 +1,8 @@
 package com.pettagam.app.db
 
 import com.pettagam.app.catalog.CATEGORY_COLORS
+import com.pettagam.app.lib.CashFlow
+import com.pettagam.app.lib.loanOwed
 import com.pettagam.app.lib.parseTags
 import com.pettagam.app.lib.replaceTag
 import com.pettagam.app.lib.tagsColumn
@@ -213,10 +215,11 @@ suspend fun listTransactions(
 
 /**
  * Balance per account id. Assets: opening + in − out. Liabilities: outstanding = opening + spends − payments.
+ * A loan with an interest rate: each payment covers its interest first (lib/Loan.kt).
  * Entries before an account's opening date are already in its opening balance. `before`: as it stood then.
  */
 suspend fun accountBalances(db: Db, before: Long = Long.MAX_VALUE): Map<String, Double> = db.all(
-  """SELECT a.id, a.type, a.opening_balance,
+  """SELECT a.id, a.type, a.opening_balance, a.opening_date, a.interest_rate,
        COALESCE((SELECT SUM(CASE
           WHEN t.type = 'income' AND t.account_id = a.id THEN t.amount
           WHEN t.type = 'expense' AND t.account_id = a.id THEN -t.amount
@@ -227,7 +230,16 @@ suspend fun accountBalances(db: Db, before: Long = Long.MAX_VALUE): Map<String, 
           AND (t.account_id = a.id OR t.to_account_id = a.id)), 0) AS flow
      FROM accounts a WHERE a.deleted = 0""",
   listOf(before),
-).associate { it.str("id")!! to balanceOf(it.str("type")!!, it.dbl("opening_balance") ?: 0.0, it.dbl("flow") ?: 0.0) }
+).associate {
+  val rate = it.dbl("interest_rate") ?: 0.0
+  val opening = it.dbl("opening_balance") ?: 0.0
+  it.str("id")!! to if (it.str("type") == "loan" && rate > 0) loanOwed(opening, rate, loanMoves(db, it.str("id")!!, it.long("opening_date") ?: Long.MIN_VALUE, before))
+  else balanceOf(it.str("type")!!, opening, it.dbl("flow") ?: 0.0)
+}
+
+private suspend fun loanMoves(db: Db, id: String, from: Long, before: Long) =
+  db.all("SELECT * FROM transactions WHERE deleted = 0 AND (account_id = ? OR to_account_id = ?) AND date >= ? AND date < ? ORDER BY date", listOf(id, id, from, before))
+    .map(::transactionOf).map { CashFlow(if (it.creditOn(id)) it.amount else -it.amount, it.date) }
 
 /** Entries of an account from before `date`: the ones an opening date leaves out of its balance. */
 suspend fun entriesBefore(db: Db, accountId: String, date: Long): Int =

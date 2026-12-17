@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.pettagam.app.ai.aiCompleteTag
 import com.pettagam.app.ai.aiReady
+import com.pettagam.app.ai.aiSmsReady
 import com.pettagam.app.db.tagHints
 import com.pettagam.app.db.tagTotals
 import com.pettagam.app.db.useLiveQuery
@@ -113,7 +114,7 @@ fun TagField(
     if (!aiOn || q.length < 3 || exactLocal) return@LaunchedEffect
     delay(700)
     try {
-      typedAi = q to aiCompleteTag(q, context?.text ?: "", known)
+      typedAi = q to aiCompleteTag(q, (if (aiSmsReady()) context?.text else context?.merchant) ?: "", known) // the text may be a bank SMS
     } catch (e: CancellationException) {
       throw e
     } catch (_: Exception) {

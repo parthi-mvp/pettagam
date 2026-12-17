@@ -57,6 +57,7 @@ import com.pettagam.app.sms.collapse
 import com.pettagam.app.sms.importCandidates
 import com.pettagam.app.sms.jsTrim
 import com.pettagam.app.sms.readInbox
+import com.pettagam.app.sms.smsHash
 import com.pettagam.app.sms.timeLabel
 import com.pettagam.app.sync.syncNow
 import com.pettagam.app.theme.theme
@@ -67,6 +68,7 @@ import com.pettagam.app.ui.Divider
 import com.pettagam.app.ui.IconTile
 import com.pettagam.app.ui.Size
 import com.pettagam.app.ui.Text
+import com.pettagam.app.ui.Tone
 import com.pettagam.app.ui.Variant
 import com.pettagam.app.ui.tap
 import kotlinx.coroutines.CancellationException
@@ -97,6 +99,7 @@ fun QuickAddCard(address: String, body: String, date: Long) {
   var categories by remember { mutableStateOf<List<Category>>(emptyList()) }
   var busy by remember { mutableStateOf(false) }
   var saved by remember { mutableStateOf(false) }
+  var failed by remember { mutableStateOf(false) }
   val ai = aiReady()
   val scope = rememberCoroutineScope()
   val db = App.db
@@ -130,8 +133,11 @@ fun QuickAddCard(address: String, body: String, date: Long) {
       try {
         // Re-check the inbox: the SMS app may have saved its copy only after the card opened.
         val sms = inboxCopy(it.sms)
-        val fresh = if (sms === it.sms) it else buildCandidates(db, listOf(sms)).firstOrNull()
-        if (fresh != null) importCandidates(db, listOf(it.copy(sms = sms, hash = fresh.hash, selected = true)))
+        val hash = if (sms === it.sms) it.hash else smsHash(sms)
+        // Already here: an import brought it in while this was open.
+        if (db.first("SELECT 1 FROM transactions WHERE deleted = 0 AND sms_hash = ?", listOf(hash)) == null) {
+          if (importCandidates(db, listOf(it.copy(sms = it.sms.copy(id = sms.id), hash = hash, selected = true))) == 0) throw Exception("The account is gone")
+        }
         haptic.success()
         saved = true
         // Back up now if Drive is connected (a no-op otherwise); offline, it goes up next time.
@@ -142,6 +148,7 @@ fun QuickAddCard(address: String, body: String, date: Long) {
         throw e
       } catch (e: Exception) {
         haptic.error()
+        failed = true
         busy = false
       }
     }
@@ -197,6 +204,7 @@ fun QuickAddCard(address: String, body: String, date: Long) {
 
         // Actions
         Divider()
+        if (failed) Text("Couldn’t save it. Try again.", Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), Variant.Small, tone = Tone.Danger)
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp), Arrangement.spacedBy(8.dp)) {
           Button("Ignore", { closeQuickAdd() }, Modifier.weight(1f), variant = ButtonVariant.Secondary, size = ButtonSize.Lg)
           Button(

@@ -75,7 +75,7 @@ fun AiSettings() {
   var busy by remember { mutableStateOf<String?>(null) } // "save" | "test"
   val scope = rememberCoroutineScope()
   val claude = isClaude(baseUrl)
-  val hasKey = remember(claude, ai) { useAi.hasKeyFor(baseUrl) }
+  val hasKey = remember(baseUrl, ai) { useAi.hasKeyFor(baseUrl) }
 
   fun pick(provider: String) {
     if ((provider == "claude") == claude) return

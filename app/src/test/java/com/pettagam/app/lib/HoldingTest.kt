@@ -81,4 +81,12 @@ class HoldingTest {
     val v = maturityValue(paid, rate = 7.0, compounding = "quarterly", maturity = d(2027, 1, 1), upcoming = upcoming)
     assertTrue(v.toString(), abs(v - 12_463) < 5)
   }
+
+  @Test fun aPayoutThatSaysNoUnitsClosesTheHoldingExceptCapitalReturned() {
+    val flows = listOf(f("buy", d(2026, 1, 1), 40_000.0, 1000.0), f("payout", d(2026, 6, 1), 50_000.0))
+    val h = holding(flows, units = true, live = LivePrice(50.0, now), now = now)
+    assertEquals(listOf(0.0, 0.0, 0.0, 10_000.0), listOf(h.units, h.value, h.invested, h.realised))
+    val reit = holding(flows, units = true, live = LivePrice(50.0, now), now = now, payoutKeepsUnits = true)
+    assertEquals(1000.0, reit.units!!, 0.0)
+  }
 }

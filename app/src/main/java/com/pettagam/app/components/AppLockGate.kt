@@ -51,6 +51,7 @@ import com.pettagam.app.security.authenticate
 import com.pettagam.app.security.biometricSupport
 import com.pettagam.app.security.noteBackground
 import com.pettagam.app.security.noteForeground
+import com.pettagam.app.security.phoneHasLock
 import com.pettagam.app.security.useAppLock
 import com.pettagam.app.theme.Duration
 import com.pettagam.app.theme.theme
@@ -112,6 +113,8 @@ fun AppLockGate(ready: Boolean) {
           lock.unlock()
         } else if (res.error == "lockout") {
           message = "Too many attempts. Wait a moment, or unlock your phone with its PIN first."
+        } else if (res.error != "user_cancel" && phoneHasLock()) {
+          message = "That didn’t work. Try again."
         } else if (res.error == "not_enrolled" || res.error == "passcode_not_set" || res.error == "not_available") {
           // The phone no longer has any lock to check against: keeping the app locked would shut the
           // owner out for good, so turn app lock off and let them in.

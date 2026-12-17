@@ -28,6 +28,26 @@ fun payoff(balance: Double, ratePa: Double, emi: Double, now: Long = System.curr
   return Payoff(months, Math.round(interest).toDouble(), localTime(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + months, 1))
 }
 
+/**
+ * What's still owed on a loan: each payment first covers the interest since the one before, the rest lowers what's owed.
+ * `moves`: money paid in (+) and taken (−), oldest first. Between payments nothing is added, so a loan whose EMIs aren't
+ * recorded here doesn't grow by itself.
+ * shortcut: at most a month's interest per payment, since a longer gap is more likely a missed entry than a missed EMI.
+ */
+fun loanOwed(opening: Double, ratePa: Double, moves: List<CashFlow>): Double {
+  var owed = opening
+  var last: Long? = null
+  for (m in moves) {
+    if (m.amount > 0) {
+      val days = last?.let { Math.round((m.date - it) / 86_400_000.0) } ?: 31L
+      owed += max(owed, 0.0) * ratePa / 1200 * if (days >= 27) 1.0 else days / 30.0
+      last = m.date
+    }
+    owed -= m.amount
+  }
+  return owed
+}
+
 data class PrepaySavings(val months: Int, val interest: Double)
 
 /** What paying `lump` off today saves, keeping the same EMI (the loan ends sooner). */

@@ -58,6 +58,8 @@ fun holding(
   now: Long = System.currentTimeMillis(),
   /** PPF, SSY, EPF: official rates year by year, instead of `rate`. */
   book: RateBook? = null,
+  /** REITs and InvITs: a payout is some capital returned, the units stay. Elsewhere one that doesn't say its units closes the holding. */
+  payoutKeepsUnits: Boolean = false,
 ): Holding {
   fun order(k: String) = if (k in IN) 0 else if (k in UNIT_KINDS) 1 else if (k in OUT) 2 else 3
   val sorted = flows.sortedWith(compareBy({ it.date }, { order(it.kind) }))
@@ -74,7 +76,7 @@ fun holding(
   var after = mutableListOf<CashFlow>()
 
   for (f in sorted) {
-    val u = if (f.units != null && f.units > 0) f.units else null
+    val u = if (f.units != null && f.units > 0) f.units else if (units && f.kind == "payout" && !payoutKeepsUnits && held > 0) held else null
     if (f.kind in IN) {
       cost += f.amount
       if (u != null) {
@@ -88,6 +90,7 @@ fun holding(
       val share = if (u != null && held > 0) min(u / held, 1.0) else null
       val out = if (share != null) cost * share else min(f.amount, cost)
       cost -= out
+      if (u != null && f.units != u) loose = 0.0 // closed, with what had no units
       realised += f.amount - out
       if (u != null) {
         held = max(0.0, held - u)

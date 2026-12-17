@@ -72,12 +72,15 @@ fun CategoryFormScreen(p: Params) {
     saving = true
     App.scope.launch {
       val clash = listCategories(App.db).find { it.kind == k && it.id != id && it.name.lowercase() == n.lowercase() }
-      if (clash != null) return@launch dialog("Already exists", "There’s already a $k category called “${clash.name}”.")
+      if (clash != null) {
+        saving = false
+        return@launch dialog("Already exists", "There’s already a $k category called “${clash.name}”.")
+      }
       save(App.db, Category(id = id ?: newCategoryId(App.db, k, n) ?: "", name = n, kind = k, color = color, icon = icon))
       haptic.success()
       toast.success(if (id != null) "Category saved" else "$n added")
       router.back()
-    }.invokeOnCompletion { saving = false }
+    }.invokeOnCompletion { if (it != null) saving = false } // saved: the page is closing, a second tap mustn't save again
   }
 
   fun onDelete() = dialog(

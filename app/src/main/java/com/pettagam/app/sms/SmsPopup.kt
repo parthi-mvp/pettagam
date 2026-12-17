@@ -37,12 +37,8 @@ object SmsPopup {
   // Cheap first pass so OTPs, offers and chats never wake the app; the card does the real parsing.
   private val amount = Regex("""(?:rs\.?|inr|₹)\s*[0-9][0-9,]*""", RegexOption.IGNORE_CASE)
   private val money = Regex("""debit|credit|spent|paid|withdrawn|received|sent|purchase|txn|transaction|transferred""", RegexOption.IGNORE_CASE)
-  private val skip = Regex(
-    """\botp\b|one[\s-]?time[\s-]?password|verification code|will be (?:debited|charged|credited)|\bis due\b|due date|declined|failed|unsuccessful|offer|eligible for|apply now|pre-?approved""",
-    RegexOption.IGNORE_CASE
-  )
 
-  fun looksLikeBankTxn(body: String) = amount.containsMatchIn(body) && money.containsMatchIn(body) && !skip.containsMatchIn(body)
+  fun looksLikeBankTxn(body: String) = amount.containsMatchIn(body) && money.containsMatchIn(body) && !skips(collapse(body))
 
   /**
    * Developer test: behave as if `body` arrived from `address` after `delayMs`, so there's time to

@@ -1,5 +1,6 @@
 package com.pettagam.app.security
 
+import android.app.KeyguardManager
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.biometric.BiometricManager
@@ -83,19 +84,25 @@ private var paused = false
 fun pauseAppLock() { paused = true }
 fun resumeAppLock() {
   paused = false
-  backgroundedAt = null
+  forgetShortTrip()
 }
 
+/** Home pressed in the picker, and back hours later, is a real trip away. */
+private fun forgetShortTrip() { if (System.currentTimeMillis() - (backgroundedAt ?: return) < PICKER_MS) backgroundedAt = null }
+
 fun noteBackground() {
-  if (paused) return
   backgroundedAt = System.currentTimeMillis()
 }
 
 fun noteForeground() {
+  if (paused) forgetShortTrip()
   val since = backgroundedAt
   backgroundedAt = null
-  if (!paused && shouldLock(useAppLock.enabled, useAppLock.lockAfter, since, System.currentTimeMillis())) useAppLock.locked = true
+  if (shouldLock(useAppLock.enabled, useAppLock.lockAfter, since, System.currentTimeMillis())) useAppLock.locked = true
 }
+
+/** Whether the phone has a PIN, pattern or password. A sensor that fails for a moment doesn't change this. */
+fun phoneHasLock() = App.ctx.getSystemService(KeyguardManager::class.java).isDeviceSecure
 
 data class BiometricSupport(val available: Boolean, val hardware: Boolean, val enrolled: Boolean, val name: String)
 

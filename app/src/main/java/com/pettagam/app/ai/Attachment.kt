@@ -28,10 +28,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 // Photos, PDFs and text files given to the AI: opened on this phone, and kept in memory only (never in a chat's file).
 
+private const val MAX_FILE = 25 * 1024 * 1024
 private const val PASSWORDS = "statement.passwords"
 
 /** Pictures that go along with one question: photos, and the pages of a scanned PDF. */
@@ -49,7 +51,17 @@ suspend fun readAttachment(uri: Uri, password: String? = null, name: String = na
   if (App.ctx.contentResolver.getType(uri)?.startsWith("image/") == true) return@withContext Attachment(
     name, null, listOf(runCatching { photoBase64(App.ctx, uri, 2200, 70) }.getOrNull() ?: throw StatementError("This picture can’t be opened. Try a JPG or PNG.")),
   )
-  val bytes = App.ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+  val bytes = App.ctx.contentResolver.openInputStream(uri)!!.use { input ->
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(64 * 1024)
+    while (true) {
+      val n = input.read(chunk)
+      if (n < 0) break
+      out.write(chunk, 0, n)
+      if (out.size() > MAX_FILE) throw StatementError("This file is too big. Up to 25 MB can be read.")
+    }
+    out.toByteArray()
+  }
   val start = bytes.take(5).map { it.toInt().toChar() }.joinToString("")
   when {
     start.startsWith("%PDF") -> readPdf(name, bytes, password)

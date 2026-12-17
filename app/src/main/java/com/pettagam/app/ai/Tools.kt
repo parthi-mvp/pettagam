@@ -96,14 +96,14 @@ fun toolSpecs(transactions: Boolean, files: Boolean = false): JSONArray = JSONAr
   put(tool("goals", "Savings goals and what each needs per month.", JSONObject()))
   val later = string("YYYY-MM-DD, default today")
   val asked = JSONObject().put("type", "boolean").put("description", "true once you have asked the user for the recommended details, or they said to skip")
-  val corrects = JSONObject().put("type", "boolean").put("description", "true when this corrects the entry you prepared just before, so that one is dropped")
+  val corrects = JSONObject().put("type", "integer").put("description", "Only when this corrects an entry you prepared: that entry's number, so it is dropped")
   put(tool("prepare_transaction", "Prepare an expense, income or transfer between the user's accounts, for them to check and save. Paying a credit card bill is a transfer to the card.",
     JSONObject().put("type", enumOf("expense", "income", "transfer")).put("amount", number("Rupees")).put("account", string("Exact account name: paid from, or received in for income"))
       .put("to_account", string("Transfers: exact account name it goes to")).put("category", string("Exact category name that fits; leave out for transfers")).put("merchant", string("Who was paid, or who paid"))
-      .put("note", string("Anything else worth keeping")).put("date", later).put("asked", asked).put("corrects_previous", corrects), "type", "amount", "account"))
+      .put("note", string("Anything else worth keeping")).put("date", later).put("asked", asked).put("corrects", corrects), "type", "amount", "account"))
   put(tool("prepare_investment_entry", "Prepare money put into or taken out of an investment the user already has, for them to check and save. With an account it also moves that account's balance.",
     JSONObject().put("investment", string("Exact investment name")).put("kind", string("buy, contribution (SIP or installment), sell, payout (maturity), dividend or interest")).put("amount", number("Rupees"))
-      .put("units", number("Units, shares or grams, when said")).put("account", string("Exact account name it was paid from or received in")).put("date", later).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
+      .put("units", number("Units, shares or grams, when said")).put("account", string("Exact account name it was paid from or received in")).put("date", later).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects", corrects),
     "investment", "kind", "amount"))
   put(tool("prepare_new_investment", "Prepare a NEW investment the user doesn't have in the app yet (an FD, RD, fund, stock, gold, PPF…), for them to check and save. Pass only what the user said; leave the rest out.",
     JSONObject().put("type", enumOf(*CREATABLE.toTypedArray())).put("amount", number("Rupees put in so far: the deposit, or the first installment")).put("institution", string("Bank, fund house, broker or insurer"))
@@ -121,19 +121,19 @@ fun toolSpecs(transactions: Boolean, files: Boolean = false): JSONArray = JSONAr
         .put("properties", JSONObject().put("label", string("1 to 3 words")).put("value", string("As printed; amounts like ₹24,80,000")))))
       .put("interest_paid", enumOf(*PAYOUTS.map { it.value }.toTypedArray())).put("units", number("Units, shares or grams bought")).put("regular_amount", number("SIP, RD installment or premium, if it repeats"))
       .put("regular_every_months", number("1, 3, 6 or 12")).put("next_date", string("Next regular payment, YYYY-MM-DD")).put("purity", enumOf("24K", "22K", "18K", "999", "925")).put("tax_saver", JSONObject().put("type", "boolean").put("description", "5-year tax-saver FD, or ELSS fund"))
-      .put("account", string("Exact account name it was paid from, when said")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
+      .put("account", string("Exact account name it was paid from, when said")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects", corrects),
     "type", "amount"))
   put(tool("prepare_account", "Prepare a new account: bank, card, wallet, cash, loan, or money lent to / borrowed from a person.",
     JSONObject().put("type", enumOf(*ACCOUNT_TYPE_LABELS.keys.toTypedArray())).put("institution", string("Bank or company, or the person for lent / borrowed")).put("name", string("Only if the user gave it its own name"))
       .put("balance", number("Balance now; for cards and loans the amount owed now")).put("last4", string("Last 4 digits of the account or card")).put("balance_date", string("Only from a document: the day that balance was true, YYYY-MM-DD")).put("debit_card_last4", string("Bank accounts: the debit card's last 4"))
       .put("credit_limit", number("Cards")).put("statement_day", number("Cards: day of the month")).put("due_day", number("Cards: payment due day. Loans: EMI day")).put("interest_rate", number("Loans: % a year")).put("emi", number("Loans: monthly EMI"))
-      .put("network", enumOf("visa", "mastercard", "rupay", "amex", "diners", "discover", "maestro", "unionpay")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects),
+      .put("network", enumOf("visa", "mastercard", "rupay", "amex", "diners", "discover", "maestro", "unionpay")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects", corrects),
     "type"))
   put(tool("prepare_budget", "Prepare a monthly spending limit for a category or for all spending. If that budget exists, this changes it.",
-    JSONObject().put("amount", number("Rupees a month")).put("category", string("Exact expense category name")).put("overall", JSONObject().put("type", "boolean").put("description", "true for all spending together")).put("corrects_previous", corrects), "amount"))
+    JSONObject().put("amount", number("Rupees a month")).put("category", string("Exact expense category name")).put("overall", JSONObject().put("type", "boolean").put("description", "true for all spending together")).put("corrects", corrects), "amount"))
   put(tool("prepare_goal", "Prepare a new savings goal.",
     JSONObject().put("name", string("What it is for")).put("amount", number("Rupees to reach")).put("target_date", string("YYYY-MM-DD; for just a month, its last day")).put("saved_so_far", number("Rupees already saved"))
-      .put("saved_in_account", string("Exact account name, if its balance is what counts")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects_previous", corrects), "name", "amount"))
+      .put("saved_in_account", string("Exact account name, if its balance is what counts")).put("note", string("Anything else worth keeping")).put("asked", asked).put("corrects", corrects), "name", "amount"))
   val figure = JSONObject().put("type", "object").put("required", JSONArray(listOf("label"))).put(
     "properties",
     JSONObject().put("label", string("Short label")).put("ref", string("Where the number is in an earlier result, like r1.total or r2.rows.0.total")).put("value", number("Only for a number you worked out yourself; shown as an estimate"))
@@ -156,6 +156,7 @@ fun toolSpecs(transactions: Boolean, files: Boolean = false): JSONArray = JSONAr
 class Lookups(private val db: Db, private val transactions: Boolean, private val notes: Boolean, private val now: Long = System.currentTimeMillis(),
   /** A document or photo is in view. */ val files: Boolean = false,
   /** It came with this very question: what it doesn't say is listed on the cards instead of asked first. */ private val justAttached: Boolean = false,
+  /** Entries prepared in this chat's earlier answers. */ earlier: List<EntryDraft> = emptyList(),
 ) {
   private val results = LinkedHashMap<String, JSONObject>()
   private val cards = LinkedHashMap<String, AnswerCard>()
@@ -173,9 +174,11 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
   var statement = false
     private set
 
-  /** The first of them corrects one prepared in an earlier answer. */
-  var correctsEarlier = false
-    private set
+  /** Ids of entries from earlier answers that these correct. */
+  val replaced = mutableSetOf<String>()
+
+  /** Every entry prepared in this chat, in order: its number is its place, from 1. */
+  private val numbered = earlier.map { it.id }.toMutableList()
 
   private suspend fun prepare(name: String, a: JSONObject): String {
     val most = if (files) MAX_FROM_FILES else 5
@@ -189,10 +192,16 @@ class Lookups(private val db: Db, private val transactions: Boolean, private val
       "prepare_goal" -> draftGoal(db, a, now)
       else -> draftInvestmentEntry(db, a, now)
     }
-    if (a.optBoolean("corrects_previous")) { if (drafts.isEmpty()) correctsEarlier = true else drafts = drafts.dropLast(1) }
+    val corrects = a.optInt("corrects", 0)
+    if (corrects > 0) {
+      val old = numbered.getOrNull(corrects - 1) ?: throw ToolError("There is no prepared entry number $corrects")
+      if (drafts.none { it.id == old }) replaced += old
+      drafts = drafts.filter { it.id != old }
+    }
     drafts = drafts + d
+    numbered += d.id
     return obj(
-      "prepared" to true, "name" to mask(d.title), "date" to ymd(d.date).takeIf { !d.isRecord }, "similar_entry_exists" to d.duplicate.takeIf { it }, "matures" to d.create?.maturity?.let(::ymd), "payments_added_up" to d.create?.payments?.takeIf { it.isNotEmpty() }?.let { "${it.size} payments, ₹${enIN(d.amount, 0, 2)}" }, "payouts_added_up" to d.create?.payouts?.takeIf { it.isNotEmpty() }?.let { p -> "${p.size} payouts, ₹${enIN(p.sumOf { it.amount }, 0, 2)}" }, "estimated_at_maturity" to d.atMaturity()?.let(::rupees),
+      "prepared" to true, "number" to numbered.size, "name" to mask(d.title), "date" to ymd(d.date).takeIf { !d.isRecord }, "similar_entry_exists" to d.duplicate.takeIf { it }, "matures" to d.create?.maturity?.let(::ymd), "payments_added_up" to d.create?.payments?.takeIf { it.isNotEmpty() }?.let { "${it.size} payments, ₹${enIN(d.amount, 0, 2)}" }, "payouts_added_up" to d.create?.payouts?.takeIf { it.isNotEmpty() }?.let { p -> "${p.size} payouts, ₹${enIN(p.sumOf { it.amount }, 0, 2)}" }, "estimated_at_maturity" to d.atMaturity()?.let(::rupees),
       "not_set" to d.missing.takeIf { it.isNotEmpty() }?.joinToString(", "), "changes_existing_budget_of" to d.fields["was"],
       "note" to "The user sees it as a card with a Save button. It is NOT saved yet: ask them to check it and tap Save. Don't repeat every detail.",
     ).toString()

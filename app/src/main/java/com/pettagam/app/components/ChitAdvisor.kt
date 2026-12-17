@@ -23,6 +23,7 @@ import com.pettagam.app.App
 import com.pettagam.app.ai.aiChitAdvice
 import com.pettagam.app.db.Investment
 import com.pettagam.app.db.InvestmentEntry
+import com.pettagam.app.db.deleteEntry
 import com.pettagam.app.db.recomputeInvested
 import com.pettagam.app.db.save
 import com.pettagam.app.lib.CashEntry
@@ -107,6 +108,11 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
     else if (num(discount).isFinite() && num(discount) > 0 && num(discount) < plan.commission) "Below the ${money(plan.commission)} foreman commission, so there’s no dividend."
     else null
 
+  fun pickMonth(v: String) {
+    month = v
+    won = details.wonMonth != null && (num(v).takeIf { it.isFinite() }?.toInt() ?: s.next?.m ?: plan.months) == details.wonMonth
+  }
+
   fun saveMonth() {
     if (m < 1 || m > plan.months) return dialog("Month must be between 1 and ${plan.months}")
     val whenMs = parseDate(date)
@@ -123,12 +129,14 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         if (num(discount).isFinite()) auctions += ChitAuction(m, num(discount))
         val next = parseDetails(inv).apply {
           this.auctions = auctions.sortedBy { it.m }
-          wonMonth = if (won) m else details.wonMonth
+          wonMonth = if (won) m else details.wonMonth.takeIf { it != m }
         }
         save(db, inv.copy(details = next.toString()))
+        // "Won" turned off: the prize recorded with it goes too.
+        if (!won && details.wonMonth == m) entries.filter { it.kind == "payout" }.forEach { deleteEntry(db, it) }
         if (!isPaid) {
           save(db, InvestmentEntry(investmentId = inv.id, kind = "contribution", date = whenMs!!, amount = amount, units = 1.0, note = "Month $m"))
-          if (won) save(db, InvestmentEntry(investmentId = inv.id, kind = "payout", date = whenMs, amount = prize, units = null, note = "Prize, month $m"))
+          if (won && !s.prized) save(db, InvestmentEntry(investmentId = inv.id, kind = "payout", date = whenMs, amount = prize, units = null, note = "Prize, month $m"))
         }
         recomputeInvested(db, inv.id)
         haptic.success()
@@ -139,8 +147,9 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         prizeAmt = ""
         won = false
         record.dismiss()
-      } finally {
-        busy = false
+      } catch (e: Exception) {
+        toast.error("Couldn’t save it: ${e.message ?: e}")
+        busy = false // only here: by now the next month is filled in, and a second tap would save that
       }
     }
   }
@@ -181,7 +190,7 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
         variant = Variant.Small,
       )
     }
-    Button("Record a month", { month = ""; record.present() }, fullWidth = true, icon = "plus")
+    Button("Record a month", { pickMonth(""); busy = false; record.present() }, fullWidth = true, icon = "plus")
     Text(
       "${money(plan.sub)} subscription − dividend + ${money(jsRound(plan.gstPerMember).toDouble())} GST share. Commission ${money(plan.commission)} a month. Future months assume the average of your last 3 recorded discounts.",
       variant = Variant.Small,
@@ -190,7 +199,7 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
 
   Sheet(record, "Record a month", scrollable = true, full = true, footer = { Button(if (isPaid) "Update month $m" else "Save month $m", { saveMonth() }, loading = busy, fullWidth = true) }) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Field("Month", month, { month = it }, Modifier.width(90.dp), keyboard = KeyboardType.Number, placeholder = (s.next?.m ?: plan.months).toString())
+      Field("Month", month, ::pickMonth, Modifier.width(90.dp), keyboard = KeyboardType.Number, placeholder = (s.next?.m ?: plan.months).toString())
       Field(
         "Auction discount (₹)", discount, { discount = it }, Modifier.weight(1f), keyboard = KeyboardType.Decimal,
         placeholder = if (row.recorded) str(row.discount) else "From the monthly statement", error = discountWarn,
@@ -198,14 +207,15 @@ fun ChitPanel(inv: Investment, entries: List<InvestmentEntry>) {
     }
     Text("Month $m: dividend ${money(calc.dividend, true)} · you pay ${money(calc.net, true)} · winner gets ${money(calc.prize)}", variant = Variant.Small)
     if (isPaid) {
-      Text("Month $m is already paid. Saving updates only its auction discount.", variant = Variant.Small)
+      Text("Month $m is already paid. Saving updates only its auction discount${if (details.wonMonth == m) " and whether you won" else ""}.", variant = Variant.Small)
+      if (details.wonMonth == m) SwitchRow("I won this month’s auction", won, { won = it }, description = "Turn off if this was a mistake: the prize is removed too")
     } else {
       Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Field("Amount paid (₹)", paidAmt, { paidAmt = it }, Modifier.weight(1f), keyboard = KeyboardType.Decimal, placeholder = jsRound(calc.net).toString())
         DateField("Paid on", date, { date = it }, Modifier.weight(1f))
       }
       if (!s.prized) SwitchRow("I won this month’s auction", won, { won = it }, description = "Records the prize and switches to what you still owe")
-      if (won) {
+      if (won && !s.prized) {
         Field(
           "Prize received (₹)", prizeAmt, { prizeAmt = it }, keyboard = KeyboardType.Decimal, placeholder = jsRound(calc.prize).toString(),
           hint = "Use the amount actually credited, after any document or surety charges.",

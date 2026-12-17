@@ -1,11 +1,11 @@
 package com.pettagam.app.mail
 
 import com.pettagam.app.sms.jsRegex
+import com.pettagam.app.sms.skips
 import com.pettagam.app.sms.collapse
 import com.pettagam.app.sms.MANDATE_SET_UP
 import com.pettagam.app.sms.CREDIT_WORDS
 import com.pettagam.app.sms.DEBIT_WORDS
-import com.pettagam.app.sms.SKIP
 import com.pettagam.app.sms.amountRe
 import com.pettagam.app.sms.findLast4
 import org.json.JSONObject
@@ -91,15 +91,15 @@ fun isStatement(subject: String) = Regex("\\be?-?statement\\b", RegexOption.IGNO
  * OTP safety would make the rules throw the whole email away. Null: not about a payment.
  */
 fun paymentText(subject: String, text: String): String? {
-  if (isStatement(subject) || isMandateSetUp(text) || SKIP.any { it.containsMatchIn(subject) }) return null
+  if (isStatement(subject) || isMandateSetUp(text) || skips(subject)) return null
   val parts = text.split('\n').flatMap { it.trim().split(SENTENCE) }
     .map { p -> WORDING.fold(p.replace(Regex("\\s+"), " ").trim()) { s, (re, to) -> s.replace(re, to) }.trim() }.filter { it.isNotEmpty() }
-  val at = parts.indexOfFirst { p -> moves(p) && SKIP.none { it.containsMatchIn(p) } }
+  val at = parts.indexOfFirst { p -> moves(p) && !skips(p) }
   if (at < 0) return null
   var out = parts[at]
   // Table rows ("Merchant Name", "Card No.") and "Info:" / reference lines follow the amount.
   for (next in parts.drop(at + 1).take(5)) {
-    if (amountRe.containsMatchIn(next) || SKIP.any { it.containsMatchIn(next) }) break
+    if (amountRe.containsMatchIn(next) || skips(next)) break
     val useful = next.startsWith("at ") || Regex("(?<![0-9])[0-9]{12}(?![0-9])").containsMatchIn(next) || (findLast4(out).last4 == null && findLast4(next).last4 != null)
     if (useful) out = "${out.trimEnd('.')}; $next" // ";" ends a name for the rules, so a row doesn't run into the next
   }
@@ -109,4 +109,4 @@ fun paymentText(subject: String, text: String): String? {
 }
 
 /** Has an amount and a money word somewhere: worth telling the person about when the rules couldn't read it. */
-fun looksLikePayment(m: Mail) = !isStatement(m.subject) && !isMandateSetUp(m.text) && SKIP.none { it.containsMatchIn(m.subject) } && m.text.split('\n').any(::moves)
+fun looksLikePayment(m: Mail) = !isStatement(m.subject) && !isMandateSetUp(m.text) && !skips(m.subject) && m.text.split('\n').any(::moves)

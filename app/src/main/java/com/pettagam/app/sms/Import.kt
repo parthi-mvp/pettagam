@@ -34,6 +34,9 @@ import com.pettagam.app.statement.payee
 import com.pettagam.app.statement.refText
 import com.pettagam.app.ui.toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 /** A parsed SMS on its way in: the parsed fields, plus the message and what the review picked. */
 data class SmsCandidate(
@@ -63,6 +66,8 @@ data class SmsCandidate(
   val announced: Boolean = false,
   /** The card this pays from `accountId`, when both are known from the start. */
   val paysCardId: String? = null,
+  /** A card bill's own debit, when the bank's alert came in the same batch. */
+  val paidBy: SmsCandidate? = null,
 ) : SmsDigits
 
 private fun ParsedSms.candidate(sms: RawSms, accountId: String?, categoryId: String?, selected: Boolean, ai: Boolean = false) =
@@ -103,10 +108,10 @@ private fun pickCategory(p: ParsedSms, history: List<PastCategory>, catIds: Set<
  * full where the transfer is less by a discount (its entry on the card keeps the card's own alert).
  */
 private suspend fun recordedCardPayments(db: Db) = db.all(
-  "SELECT t.amount, t.date FROM transactions t JOIN accounts a ON a.id = t.to_account_id WHERE t.deleted = 0 AND t.type = 'transfer' AND a.type IN ('credit_card', 'pay_later')",
-).map { SeenPayment(it.dbl("amount") ?: 0.0, it.long("date") ?: 0) } + db.all(
-  "SELECT t.note, t.date FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.deleted = 0 AND t.type = 'income' AND a.type IN ('credit_card', 'pay_later') AND t.note LIKE '%payment%'",
-).filter { isCardPayment(it.str("note") ?: "") }.mapNotNull { r -> amountRe.find(r.str("note")!!)?.let { SeenPayment(toNumber(it.groupValues[1]), r.long("date") ?: 0) } }
+  "SELECT t.amount, t.date, t.account_id, t.to_account_id, t.note, t.source FROM transactions t JOIN accounts a ON a.id = t.to_account_id WHERE t.deleted = 0 AND t.type = 'transfer' AND a.type IN ('credit_card', 'pay_later')",
+).map { r -> SeenPayment(r.dbl("amount") ?: 0.0, r.long("date") ?: 0, r.str("to_account_id"), r.str("account_id"), r.str("note").takeIf { r.str("source") == "sms" || r.str("source") == "email" }) } + db.all(
+  "SELECT t.note, t.date, t.account_id FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE t.deleted = 0 AND t.type = 'income' AND a.type IN ('credit_card', 'pay_later') AND t.note LIKE '%payment%'",
+).filter { isCardPayment(it.str("note") ?: "") }.mapNotNull { r -> amountRe.find(r.str("note")!!)?.let { SeenPayment(toNumber(it.groupValues[1]), r.long("date") ?: 0, r.str("account_id"), null, null) } }
 
 data class SmsExplain(
   val parsed: ParsedSms?,
@@ -147,7 +152,7 @@ suspend fun explainSms(db: Db, sms: RawSms): SmsExplain {
   val account = byDigits ?: senderAccount(accounts, sms, parsed)
   val paysCard = parsed.cardPayment && account != null && isCardLike(account.type)
   val bankSide = parsed.type == "expense" && !parsed.atm && account != null && !isCardLike(account.type)
-  val paymentTwin = (paysCard || bankSide) && isPaymentTwin(payments, parsed.amount, sms.date)
+  val paymentTwin = if (paysCard) isPaymentTwin(payments, account!!.id, parsed.amount, sms.date) else bankSide && billPaidBy(payments, account!!.id, parsed.amount, sms.date, sms.body) != null
   val saveAs = when {
     imported -> "skipped (already imported)"
     paymentTwin -> "skipped (duplicate payment)"
@@ -172,10 +177,10 @@ private suspend fun knownEntries(db: Db, inbox: List<RawSms>, mail: Boolean): Mu
   if (inbox.isEmpty()) return mutableListOf()
   return db.all(
     "SELECT type, account_id, to_account_id, amount, date, source, note FROM transactions WHERE deleted = 0 AND date BETWEEN ? AND ? ${if (mail) "" else "AND source IN ('email', 'statement', 'sms')"}",
-    listOf(inbox.minOf { it.date } - 86_400_000L, inbox.maxOf { it.date } + 86_400_000L),
+    listOf(inbox.minOf { it.date } - 86_400_000L, inbox.maxOf { it.date } + POSTING_MS + 86_400_000L),
   ).map {
     val source = it.str("source")
-    KnownEntry(it.str("type")!!, it.str("account_id")!!, it.str("to_account_id"), it.dbl("amount") ?: 0.0, it.long("date") ?: 0, source != "sms" && source != "email", it.str("note"), used = source == (if (mail) "email" else "sms") && autopayNotice(it.str("note")) == null)
+    KnownEntry(it.str("type")!!, it.str("account_id")!!, it.str("to_account_id"), it.dbl("amount") ?: 0.0, it.long("date") ?: 0, source != "sms" && source != "email", it.str("note"), used = source == (if (mail) "email" else "sms") && autopayNotice(it.str("note")) == null, posted = source == "statement")
   }.toMutableList()
 }
 
@@ -184,7 +189,7 @@ private suspend fun knownEntries(db: Db, inbox: List<RawSms>, mail: Boolean): Mu
  * never calls the AI. Alerts whose payment is already here are left out, and so are ones the person deleted, unless
  * `withDeleted` (the import screen) asks for them, marked.
  */
-suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, withDeleted: Boolean = false, now: Long = System.currentTimeMillis()): List<SmsCandidate> {
+suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, withDeleted: Boolean = false, now: Long = System.currentTimeMillis()): List<SmsCandidate> = withContext(Dispatchers.Default) {
   val accounts = listAccounts(db)
   val categories = listCategories(db)
   val (gone, existing) = db.all("SELECT sms_hash, deleted FROM transactions WHERE sms_hash IS NOT NULL").partition { it.int("deleted") == 1 }
@@ -193,7 +198,7 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, wit
   val payments = recordedCardPayments(db).toMutableList()
   val seen = existing.toMutableSet()
   val catIds = categories.map { it.id }.toSet()
-  var out = mutableListOf<SmsCandidate>()
+  val out = mutableListOf<SmsCandidate>()
   val known = knownEntries(db, inbox.map(::dated), mail = inbox.any { it.isMail })
   val misses = mutableListOf<RawSms>()
   // The Home check passes ai = false: it runs on every open, and must cost nothing and send nothing.
@@ -220,19 +225,25 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, wit
     // for a payment already on the card: same money, so skip it.
     val paysCard = p.cardPayment && account != null && isCardLike(account.type)
     val bankSide = p.type == "expense" && !p.atm && account != null && !isCardLike(account.type)
-    if ((paysCard || bankSide) && isPaymentTwin(payments, p.amount, sms.date)) continue
-    if (claimTwin(known, p, account?.id, sms)) continue
+    if (paysCard && isPaymentTwin(payments, account!!.id, p.amount, sms.date)) continue
+    val bill = if (bankSide && !deleted) billPaidBy(payments, account!!.id, p.amount, sms.date, sms.body) else null
+    // The bank that was guessed for a bill may be wrong, and a debit that doesn't name a card may be something else: shown, to confirm.
+    val confirms = bill != null && bill.guessed && !(bill.bankId == account?.id && namesCardBill(sms.body))
+    if (bill != null && !confirms) continue
+    if (bill == null && claimTwin(known, p, account?.id, sms)) continue
     known += KnownEntry(p.type, account?.id, null, p.amount, sms.date, typed = false, sms.body, used = true)
-    if (paysCard && !deleted) payments += SeenPayment(p.amount, sms.date)
-    out += p.candidate(sms, account?.id, pickCategory(p, history, catIds).categoryId, account != null && !deleted).copy(deleted = deleted)
+    if (paysCard && !deleted) payments += SeenPayment(p.amount, sms.date, account!!.id, null, null).also { it.used = true } // its debit is found below
+    out += p.candidate(sms, account?.id, pickCategory(p, history, catIds).categoryId, account != null && !deleted).copy(deleted = deleted, paysCardId = bill?.cardId)
   }
-  // Second pass: a bank debit read before its card's "payment received" alert in this same batch.
-  val cardPays = out.filter { it.cardPayment && !it.deleted }.map { SeenPayment(it.amount, it.sms.date) }
-  fun isBankTwin(c: SmsCandidate): Boolean {
-    val acc = accounts.find { it.id == c.accountId }
-    return c.type == "expense" && !c.atm && acc != null && !isCardLike(acc.type) && isPaymentTwin(cardPays, c.amount, c.sms.date)
+  // Second pass: each card bill takes the bank's debit that paid it, when that is in this batch too.
+  val banks = accounts.filter { !isCardLike(it.type) }.map { it.id }.toSet()
+  for (c in out.filter { it.cardPayment && !it.deleted }) {
+    val card = accounts.find { it.id == c.accountId }?.takeIf { isCardLike(it.type) } ?: continue
+    val debits = out.filter { it.type == "expense" && !it.atm && !it.deleted && it.paysCardId == null && it.accountId in banks && abs(it.amount - c.amount) < 0.005 && abs(it.sms.date - c.sms.date) <= PAYMENT_TWIN_MS }
+    val debit = likeliestDebit(debits, card, c.sms.date, { it.sms.body }, { it.sms.date }) ?: continue
+    out.removeAll { it === debit }
+    out[out.indexOfFirst { it === c }] = c.copy(paidBy = debit)
   }
-  if (cardPays.isNotEmpty()) out = out.filter { !isBankTwin(it) }.toMutableList()
   for (sms in notices) {
     val h = smsHash(sms)
     if (h in seen || (h in gone && !withDeleted)) continue
@@ -251,7 +262,7 @@ suspend fun buildCandidates(db: Db, inbox: List<RawSms>, ai: Boolean = true, wit
       toast.error("AI skipped: ${e.message ?: e}")
     }
   }
-  return out
+  out
 }
 
 /**
@@ -283,7 +294,7 @@ private suspend fun aiFill(out: MutableList<SmsCandidate>, misses: List<RawSms>,
   for (it in items) {
     if (it.i < misses.size) {
       val sms = misses[it.i]
-      val (last4, instrument) = findLast4(sms.body)
+      val (last4, instrument) = findLast4(sms.body, spend = it.type == "expense")
       val atm = it.type == "expense" && isAtmWithdrawal(sms.body)
       val p = ParsedSms(
         type = it.type, amount = it.amount, last4 = last4, instrument = instrument, merchant = it.merchant, balance = null,
@@ -383,7 +394,7 @@ suspend fun importCandidates(db: Db, items: List<SmsCandidate>): Int {
       n++
       continue
     }
-    if (c.type == "expense" && importCredDebit(db, c, accounts)) {
+    if (c.type == "expense" && (confirmBill(db, c) || importCredDebit(db, c, accounts))) {
       n++
       continue
     }
@@ -424,22 +435,19 @@ private suspend fun importCardPayment(db: Db, c: SmsCandidate, accounts: List<Ac
   val card = accounts.find { it.id == c.accountId }
   if (card == null || !isCardLike(card.type)) return false
   val bankIds = accounts.filter { !isCardLike(it.type) }.map { it.id }
-  val debit = if (bankIds.isNotEmpty()) db.first(
-    """SELECT * FROM transactions WHERE deleted = 0 AND type = 'expense' AND ABS(amount - ?) < 0.005 AND ABS(date - ?) <= ?
-         AND account_id IN (${bankIds.joinToString(",") { "?" }}) ORDER BY ABS(date - ?) LIMIT 1""",
-    listOf<Any?>(c.amount, c.sms.date, PAYMENT_TWIN_MS) + bankIds + c.sms.date,
-  )?.let(::transactionOf) else null
+  val debit = if (c.paidBy != null) null else near(db, "type = 'expense'", c.sms.date).filter { it.accountId in bankIds && abs(it.amount - c.amount) < 0.005 }
+    .let { l -> likeliestDebit(l, card, c.sms.date, { listOfNotNull(it.merchant, it.note).joinToString(" ") }, { it.date }) }
   if (debit != null) {
     save(db, debit.copy(type = "transfer", toAccountId = card.id, categoryId = null), silent = true)
     return true
   }
-  val cred = near(db, "type = 'expense'", c.sms.date).filter { it.accountId in bankIds && isCredDiscount(it.merchant, it.amount, c.amount) }.maxByOrNull { it.amount }
+  val cred = if (c.paidBy != null) null else near(db, "type = 'expense'", c.sms.date).filter { it.accountId in bankIds && isCredDiscount(it.merchant, it.amount, c.amount) }.maxByOrNull { it.amount }
   if (cred != null) {
     save(db, cred.copy(type = "transfer", toAccountId = card.id, categoryId = null), silent = true)
     saveDiscount(db, c, card.id, c.amount - cred.amount, c.sms.body)
     return true
   }
-  val from = paymentSource(accounts, card) ?: return false
+  val from = accounts.find { it.id == c.paidBy?.accountId } ?: paymentSource(accounts, card) ?: return false
   save(
     db,
     Transaction(
@@ -451,11 +459,11 @@ private suspend fun importCardPayment(db: Db, c: SmsCandidate, accounts: List<Ac
       categoryId = null,
       date = c.sms.date,
       merchant = c.merchant,
-      note = c.sms.body.take(200),
+      note = (c.paidBy ?: c).sms.body.take(200), // the bank's own, once known: it says the bank isn't a guess
       source = c.sms.source,
       smsHash = c.hash,
       tags = tagsColumn(c.tags ?: emptyList()),
-      via = null,
+      via = c.paidBy?.via,
     ),
     silent = true,
   )
@@ -476,6 +484,14 @@ private suspend fun saveDiscount(db: Db, c: SmsCandidate, cardId: String, amount
     ),
     silent = true,
   )
+}
+
+/** The bank's debit for a bill only the card had told us about: that transfer now has its real bank and day. */
+private suspend fun confirmBill(db: Db, c: SmsCandidate): Boolean {
+  val cardId = c.paysCardId ?: return false
+  val bill = near(db, "type = 'transfer'", c.sms.date).filter { it.toAccountId == cardId && abs(it.amount - c.amount) < 0.005 && isCardPayment(it.note ?: "") }.minByOrNull { abs(it.date - c.sms.date) } ?: return false
+  save(db, bill.copy(accountId = c.accountId!!, date = c.sms.date, note = c.sms.body.take(200), via = c.via), silent = true)
+  return true
 }
 
 /** The bank's debit to CRED when the card's "payment received" is already here, as a transfer of the whole bill: it becomes what really left the bank. */

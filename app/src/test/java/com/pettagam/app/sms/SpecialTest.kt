@@ -123,4 +123,55 @@ class SpecialTest {
     assertNotNull(autopayNotice(notice.body))
     assertNull(autopayNotice("Rs.1200 will be debited for your SIP on 10/12/2026 from A/C 1234"))
   }
+
+  private fun debit(id: String, text: String, d: Int, h: Int = 10) = RawSms(id, "AD-HDFCBK", text, at(d, h))
+  private fun paid(id: String, card: String, d: Int) = RawSms(id, "AD-BANK", "Payment of Rs 5,000.00 has been received towards your credit card ending $card.", at(d, 12))
+  private suspend fun all(db: Db) = db.all("SELECT type, account_id, to_account_id FROM transactions WHERE deleted = 0 ORDER BY type, to_account_id, account_id").map { listOf(it.str("type"), it.str("account_id"), it.str("to_account_id")) }
+
+  @Test fun theSameAmountToTwoCardsIsTwoBills() {
+    val alerts = listOf(
+      debit("a", "Rs.5000.00 debited from A/c XX1234 towards Credit Card XX9012. Ref 633000000001", 3), paid("b", "9012", 3),
+      debit("c", "Rs.5000.00 debited from A/c XX1234 towards Credit Card XX5678. Ref 633000000002", 4), paid("d", "5678", 4),
+    )
+    val both = listOf(listOf("transfer", "bank", "hdfc"), listOf("transfer", "bank", "icici"))
+    for (batches in listOf(listOf(alerts), alerts.map { listOf(it) }, alerts.reversed().map { listOf(it) })) withAccounts { db ->
+      for (b in batches) bring(db, *b.toTypedArray())
+      assertEquals(both, all(db))
+      assertEquals("nothing new in a second scan", 0, bring(db, *alerts.toTypedArray()))
+    }
+  }
+
+  @Test fun theBankThatPaidABillIsTheOneThatSaysSo() {
+    val sbi = debit("s", "Rs.5000.00 debited from A/c XX7777 on 03-12-26 for BILLDESK. Ref 633000000003", 3)
+    for (batches in listOf(listOf(listOf(sbi, paid("b", "9012", 3))), listOf(listOf(paid("b", "9012", 3)), listOf(sbi)), listOf(listOf(sbi), listOf(paid("b", "9012", 3))))) withAccounts { db ->
+      save(db, Account(id = "sbi", name = "sbi", type = "bank", institution = "State Bank of India", last4 = "7777"))
+      for (b in batches) bring(db, *b.toTypedArray())
+      assertEquals(listOf(listOf("transfer", "sbi", "icici")), all(db))
+      assertEquals(0, bring(db, sbi, paid("b", "9012", 3)))
+    }
+  }
+
+  @Test fun rentOfTheSameAmountAsABillStays() {
+    val bill = debit("a", "Rs.5000.00 debited from A/c XX1234 towards Credit Card XX9012. Ref 633000000001", 3)
+    val rent = debit("r", "Sent Rs.5000.00 From HDFC Bank A/C *1234 To LANDLORD On 04/12/26 Ref 633000000009", 4)
+    for (batches in listOf(listOf(listOf(rent, bill, paid("b", "9012", 3))), listOf(listOf(bill, paid("b", "9012", 3)), listOf(rent)), listOf(listOf(bill), listOf(paid("b", "9012", 3)), listOf(rent)))) withAccounts { db ->
+      for (b in batches) bring(db, *b.toTypedArray())
+      assertEquals(listOf(listOf("expense", "bank", null), listOf("transfer", "bank", "icici")), all(db))
+    }
+    withAccounts { db -> // only the card has spoken: the rent is shown as the bill, to confirm or to turn off
+      bring(db, paid("b", "9012", 3))
+      val c = buildCandidates(db, listOf(rent), ai = false, now = now).single()
+      assertEquals("icici", c.paysCardId)
+      importCandidates(db, listOf(c.copy(paysCardId = null)))
+      assertEquals(listOf("expense", "transfer"), all(db).map { it[0] })
+    }
+  }
+
+  @Test fun aStatementLinePostedLaterIsTheSamePayment() {
+    val sms = debit("p", "INR 640.00 spent on HDFC Bank Card XX5678 at CAFE on 03-12-26", 3)
+    suspend fun line(db: Db, d: Int) = save(db, Transaction(accountId = "hdfc", type = "expense", amount = 640.0, date = at(d, 12), source = "statement"))
+    withAccounts { db -> line(db, 5); assertEquals(0, bring(db, sms)) }
+    withAccounts { db -> line(db, 1); assertEquals("posted before it was paid: another one", 1, bring(db, sms)) }
+    withAccounts { db -> line(db, 9); assertEquals("too late", 1, bring(db, sms)) }
+  }
 }

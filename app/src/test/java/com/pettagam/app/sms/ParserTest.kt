@@ -125,4 +125,30 @@ class ParserTest {
     assertEquals("autopay", via("Rs 1,200 debited from A/c XX9642 towards NACH mandate for HDFC LIFE"))
     assertNull(via("Rs 300 debited from A/c XX9642 on 03-11-26"))
   }
+
+  @Test fun wordsInsideNamesAndOtpWarningsDoNotHideAPayment() {
+    assertEquals("ASHWIN", parseSms(sms("Rs 500 debited from A/c XX1234 to ASHWIN on 02-11-26"))?.merchant)
+    assertEquals(500.0, parseSms(sms("Rs 500 debited from A/c XX1234 on 02-11-26 to SWIGGY. Never share your OTP with anyone."))!!.amount, 0.0)
+    assertNotNull(parseSms(sms("Rs 500 debited from A/c XX1234 on 02-11-26. Do not share OTP/PIN. -HDFC Bank")))
+    assertNull(parseSms(sms("Do not share OTP 123456 for txn of Rs 999 at FLIPKART.")))
+    assertNull(parseSms(sms("Your OTP is 123456. Txn of Rs 999 at FLIPKART. Do not share OTP.")))
+    assertNull(parseSms(sms("Win Rs 5000! Offers on your card. Rs 100 paid back")))
+  }
+
+  @Test fun thePopUpKnowsTheSameMessages() {
+    assertTrue(SmsPopup.looksLikeBankTxn("Rs 500 debited from A/c XX1234 to ASHWIN.\nNever share your OTP with anyone."))
+    assertFalse(SmsPopup.looksLikeBankTxn("123456 is your OTP for txn of Rs 999 at FLIPKART. Do not share."))
+  }
+
+  @Test fun theAccountThatPaidAndWhatHappened() {
+    val refund = parseSms(sms("Rs 500 refunded to your Debit Card XX5678 by AMAZON on 02-11-26"))!!
+    assertEquals("income", refund.type)
+    val bill = parseSms(sms("Rs 9,000 debited from A/c XX1234 on 02-11-26 towards Credit Card XX9012"))!!
+    assertEquals(listOf("expense", "1234", "account"), listOf(bill.type, bill.last4, bill.instrument))
+    assertEquals("5678", parseSms(sms("INR 100 spent on Card XX5678 linked to A/c XX1234 at SHOP"))?.last4)
+    assertEquals("9012", parseSms(sms("Payment of Rs 9,000 received from A/c XX1234 towards your Credit Card XX9012"))?.last4)
+    assertEquals(false, parseSms(sms("Rs 700 spent using ATM Card XX5678 at BIG BAZAAR on 02-11-26"))?.atm)
+    assertEquals(false, parseSms(sms("Rs 700 debited from A/c XX1234 to SWIGGY. Never share your ATM PIN"))?.atm)
+    assertEquals(true, parseSms(sms("Rs 700 withdrawn from A/c XX1234 at MG ROAD ATM using ATM Card"))?.atm)
+  }
 }

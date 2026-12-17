@@ -96,7 +96,10 @@ fun YearScreen(p: Params) {
   val prev = period(kind, year - 1)
 
   val months = useLiveQuery(listOf("transactions"), per.start) { d -> monthlyTrend(d, 12, per.lastMonth) }.data
-  val lastYear = useLiveQuery(listOf("transactions"), per.start) { d -> monthlyTrend(d, 12, prev.lastMonth) }.data
+  // A year still running is compared with the same part of the last one.
+  val running = now in per.start until per.end
+  val prevEnd = if (running) calendarOf(now).apply { add(Calendar.YEAR, -1) }.timeInMillis else prev.end
+  val lastYear = useLiveQuery(listOf("transactions", "categories"), per.start) { d -> categoryBreakdown(d, prev.start, prevEnd) }.data
   val cats = useLiveQuery(listOf("transactions", "categories"), per.start) { d -> categoryBreakdown(d, per.start, per.end) }.data
   val merchants = useLiveQuery(listOf("transactions"), per.start) { d -> topMerchants(d, per.start, per.end, 5) }.data
   val biggest = useLiveQuery(listOf("transactions", "categories"), per.start) { d -> biggestExpense(d, per.start, per.end) }.data
@@ -104,7 +107,7 @@ fun YearScreen(p: Params) {
   val spent = (months ?: emptyList()).sumOf { it.expense }
   val earned = (months ?: emptyList()).sumOf { it.income }
   val kept = earned - spent
-  val prevSpent = (lastYear ?: emptyList()).sumOf { it.expense }
+  val prevSpent = (lastYear ?: emptyList()).sumOf { it.total }
   // Best and worst among months that have happened and have spending.
   val past = (months ?: emptyList()).filter { it.start <= now && it.expense > 0 }
   val heaviest = past.reduceOrNull { a, b -> if (b.expense > a.expense) b else a }
@@ -151,7 +154,7 @@ fun YearScreen(p: Params) {
           Amount(money(spent), size = 28, weight = 600, letterSpacing = -0.4)
           if (prevSpent > 0) {
             Text(
-              "${Math.round(abs(spent - prevSpent) / prevSpent * 100)}% ${if (spent > prevSpent) "more" else "less"} than ${prev.label}",
+              "${Math.round(abs(spent - prevSpent) / prevSpent * 100)}% ${if (spent > prevSpent) "more" else "less"} than ${if (running) "by this day in " else ""}${prev.label}",
               variant = Variant.Small, tone = if (spent > prevSpent) Tone.Danger else Tone.Success, tabular = true,
             )
           }

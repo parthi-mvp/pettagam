@@ -15,9 +15,7 @@ import com.pettagam.app.db.save
 import com.pettagam.app.db.saveEntry
 import com.pettagam.app.db.setSetting
 import com.pettagam.app.lib.Details
-import com.pettagam.app.lib.Flow
 import com.pettagam.app.lib.calendarOf
-import com.pettagam.app.lib.holding
 import com.pettagam.app.lib.localTime
 import com.pettagam.app.lib.parseDate
 import com.pettagam.app.lib.parseDetails
@@ -137,7 +135,7 @@ internal suspend fun applyKite(db: Db, user: String, kind: String, list: List<Ki
     matchUnits(db, getInvestment(db, id)!!, h.units, h.cost, h.price, now)
     val inv = getInvestment(db, id)!!
     // A fund linked to its daily NAV keeps that: it needs no sign-in.
-    if (h.price > 0 && parseDetails(inv).mfScheme == null) setPrice(db, inv, h.price, h.priceAt)
+    if (h.price > 0 && parseDetails(inv).mfScheme == null) setPrice(db, inv.id, h.price, h.priceAt)
   }
   // Gone from Kite = sold. shortcut: an empty list is taken as a glitch, so selling the very last holding is entered by hand.
   if (list.isNotEmpty()) {
@@ -169,7 +167,7 @@ suspend fun restoreKite(db: Db, inv: Investment) = lock.withLock {
 
 private suspend fun matchUnits(db: Db, inv: Investment, units: Double, cost: Double, price: Double, now: Long) {
   val entries = listInvestmentEntries(db, inv.id)
-  val had = holding(entries.map { Flow(it.kind, it.date, it.amount, it.units) }, units = true, now = now)
+  val had = holdingOf(inv, entries, now)
   val held = had.units ?: 0.0
   val diff = units - held
   if (abs(diff) < 0.0005) return

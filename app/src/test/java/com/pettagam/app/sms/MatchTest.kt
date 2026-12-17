@@ -62,9 +62,15 @@ class MatchTest {
 
   @Test fun isPaymentTwinSameAmountWithin3Days() {
     val day = 86_400_000L
-    val seen = listOf(SeenPayment(341517.0, 10 * day))
-    assertEquals(true, isPaymentTwin(seen, 341517.0, 11 * day))
-    assertEquals(false, isPaymentTwin(seen, 341517.0, 14 * day))
-    assertEquals(false, isPaymentTwin(seen, 341518.0, 10 * day))
+    val seen = listOf(SeenPayment(341517.0, 10 * day, "card", "bank", null))
+    assertEquals(true, isPaymentTwin(seen, "card", 341517.0, 11 * day))
+    assertEquals("another card", false, isPaymentTwin(seen, "other", 341517.0, 11 * day))
+    assertEquals(false, isPaymentTwin(seen, "card", 341517.0, 14 * day))
+    assertEquals(false, isPaymentTwin(seen, "card", 341518.0, 10 * day))
+  }
+
+  @Test fun aHelplineNumberIsNoReference() {
+    assertEquals(emptySet<String>(), paymentMarks("Rs 500 debited. Not you? SMS BLOCK to 919876543210").refs)
+    assertEquals(setOf("633012345678"), paymentMarks("UPI Ref 633012345678. Call 918001234567").refs - "918001234567")
   }
 }

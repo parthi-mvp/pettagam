@@ -176,7 +176,7 @@ private fun <T> pick(what: String, wanted: String, all: List<T>, name: (T) -> St
  */
 private fun recommend(a: JSONObject, vararg wanted: Pair<String, Boolean>): List<String> {
   val missing = wanted.filter { it.second }.map { it.first }
-  if (missing.isNotEmpty() && !a.optBoolean("asked") && !a.optBoolean("corrects_previous"))
+  if (missing.isNotEmpty() && !a.optBoolean("asked") && a.optInt("corrects", 0) <= 0)
     throw ToolError("Recommended but not given: ${missing.joinToString(", ")}. Don't guess. Ask the user for these in ONE short question, saying they can skip, then call this again with asked=true")
   return missing
 }
@@ -422,7 +422,11 @@ suspend fun saveDraft(db: Db, d: EntryDraft) {
 
 /** A new investment's first entries: each payment its papers list, or the whole amount at once. Ids follow the investment's, so saving twice writes them once. */
 suspend fun saveOpening(db: Db, inv: Investment, payments: List<Payment>, whole: Payment, accountId: String?, payouts: List<Payment> = emptyList()) {
-  payments.ifEmpty { listOf(whole) }.forEachIndexed { i, p ->
+  // Payments listed without their units share what the total leaves, by amount.
+  val loose = payments.filter { it.units == null }.sumOf { it.amount }
+  val left = (whole.units ?: 0.0) - payments.sumOf { it.units ?: 0.0 }
+  fun unitsOf(p: Payment) = p.units ?: if (loose > 0 && left > 0) left * p.amount / loose else null
+  payments.map { it.copy(units = unitsOf(it)) }.ifEmpty { listOf(whole) }.forEachIndexed { i, p ->
     saveEntry(db, inv, EntryInput(id = "${inv.id}-${i + 1}", kind = defaultInflowKind(inv.type), date = p.date, amount = p.amount, units = p.units, note = if (payments.isEmpty()) "Opening amount" else null, accountId = accountId))
   }
   payouts.forEachIndexed { i, p -> saveEntry(db, inv, EntryInput(id = "${inv.id}-p${i + 1}", kind = payoutKind(inv.type), date = p.date, amount = p.amount, units = null, note = null, accountId = null)) }

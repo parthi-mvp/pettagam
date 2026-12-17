@@ -84,12 +84,12 @@ internal fun EntrySheet(ref: SheetRef, inv: Investment, h: Holding, editing: Inv
   var date by remember(ref.visible, editing?.id) { mutableStateOf(toInputDate(editing?.date ?: System.currentTimeMillis())) }
   var linked by remember(ref.visible, editing?.id) { mutableStateOf(!editing?.accountId.isNullOrEmpty()) }
   var accountId by remember(ref.visible, editing?.id) { mutableStateOf(editing?.accountId?.ifEmpty { null }) }
-  var busy by remember { mutableStateOf(false) }
+  var busy by remember(ref.visible) { mutableStateOf(false) }
   var problem by remember(ref.visible) { mutableStateOf<String?>(null) }
 
   val adjusts = kind in UNIT_KINDS
   val moneyIn = kind in MONEY_IN
-  val withUnits = unitType && (moneyIn || kind == "sell" || adjusts)
+  val withUnits = unitType && (moneyIn || kind == "sell" || kind == "payout" || adjusts)
 
   fun submit() {
     if (busy) return
@@ -119,8 +119,7 @@ internal fun EntrySheet(ref: SheetRef, inv: Investment, h: Holding, editing: Inv
       } catch (e: Exception) {
         haptic.error()
         problem = "Couldn’t save it: ${e.message ?: e.javaClass.simpleName}"
-      } finally {
-        busy = false
+        busy = false // only here: a second tap while the sheet closes mustn't save twice
       }
     }
   }
@@ -142,7 +141,7 @@ internal fun EntrySheet(ref: SheetRef, inv: Investment, h: Holding, editing: Inv
       if (withUnits) Field(
         when (kind) { "bonus" -> "Free shares received"; "split" -> "New shares for each old one"; "charge" -> "Units cut"; else -> if (grams) "Grams" else "Units" },
         units, { units = it; problem = null }, Modifier.weight(1f), keyboard = KeyboardType.Decimal, placeholder = "0",
-        hint = if (kind == "split") "For a 1:5 split (₹10 face value to ₹2), enter 5. What you paid stays the same." else null,
+        hint = if (kind == "split") "For a 1:5 split (₹10 face value to ₹2), enter 5. What you paid stays the same." else if (kind == "payout" && inv.type != "reit" && inv.type != "invit") "Leave empty if all of it was paid out." else null,
       )
     }
     DateField("Date", date, { date = it })

@@ -93,7 +93,7 @@ private val SPACES = jsRegex("""\s+""")
 /** body.replace(/\s+/g, ' ') */
 internal fun collapse(s: String) = s.replace(SPACES, " ")
 
-private val ATM_RE = jsRegex("""\batm\b|cash withdrawal|cash wdl|\batm ?wdl\b|\bnfs\b|withdrawn at|cash w\/d""", "i")
+private val ATM_RE = jsRegex("""\batm\b(?![\s\/-]*(?:pin\b|(?:cum[\s-]*)?(?:debit[\s-]*)?card\b))|\bwithdrawn\b.{0,60}\batm\b|cash withdrawal|cash wdl|\batm ?wdl\b|\bnfs\b|withdrawn at|cash w\/d""", "i")
 private val DEPOSIT_RE = jsRegex("""\b(?:deposit(?:ed)?|credited)\b""", "i")
 
 /** An ATM / cash withdrawal alert (a debit that moves money into your wallet, not spending). */
@@ -144,7 +144,7 @@ private val balanceRe = jsRegex(BALANCE, "i")
 /** "Your payment for Acme is registered for E-mandate": auto-pay was set up; the payment itself has its own alert. */
 internal const val MANDATE_SET_UP = """registered for (?:an? |the )?(?:e-?mandate|auto-?pay|standing instruction)"""
 
-internal val SKIP = listOf(
+private val SKIP = listOf(
   """\botp\b""",
   """one[\s-]?time[\s-]?password""",
   """verification code""",
@@ -152,13 +152,24 @@ internal val SKIP = listOf(
   """\bis due\b|due date|due on|min(?:imum)?\.? (?:amt|amount) due|total (?:amt|amount) due""",
   """\brequest(?:ed)?\b.*\bcollect\b|has requested""",
   """\b(?:declined|failed|unsuccessful|reversed? (?:is )?initiated)\b""",
-  """pre-?approved|offer|eligible for|apply now|win\b|cashback up to""",
+  """pre-?approved|\boffers?\b|eligible for|apply now|\bwin\b|cashback up to""",
   """e-?mandate.*(?:registered|created)|autopay.*(?:registered|set up)""",
   MANDATE_SET_UP,
 ).map { jsRegex(it, "i") }
 
+// "Never share your OTP", on many real alerts. One that also holds a code ("don't share OTP 123456") is an OTP message.
+private val OTP_WARNING = jsRegex("""\b(?:never|do ?n[o'’]t|not)\b[^.!0-9]{0,60}\b(?:otp|one[\s-]?time[\s-]?password|verification code)\b(?![^.]{0,20}\b[0-9]{4,8}\b)""", "i")
+
+/** An OTP, promo, reminder or failure: not money that moved. */
+internal fun skips(text: String): Boolean {
+  val t = text.replace(OTP_WARNING, " ")
+  return SKIP.any { it.containsMatchIn(t) }
+}
+
 internal val DEBIT_WORDS = jsRegex("""\b(debited|deducted|debit(?:ed)? by|spent|withdrawn|withdrawal|paid|sent|purchase|charged|debit|txn of|used at|dr\b)""", "i")
 internal val CREDIT_WORDS = jsRegex("""\b(credited|received|deposited|refund(?:ed)?|reversed|credit(?:ed)? (?:to|in)|cr\b|payment of .* received)""", "i")
+
+private val DEBIT_CARD = jsRegex("""\bdebit[\s-]*card\b""", "i")
 
 private class Rule(val re: Regex, val name: String, val kind: String)
 
@@ -217,9 +228,12 @@ private val ACCT_DIGITS_FIND = jsRegex(
 )
 private val UPI_WORD = jsRegex("""\bupi\b|vpa""", "i")
 
-fun findLast4(body: String): FindLast4 {
-  CARD_DIGITS.find(body)?.let { return FindLast4(it.groupValues[1].takeLast(4), "card") }
-  ACCT_DIGITS_FIND.find(body)?.let { return FindLast4(it.groupValues[1].takeLast(4), "account") }
+/** `spend`: money going out, where the first one named is what paid ("debited from A/c XX1234 towards Credit Card XX9012"). */
+fun findLast4(body: String, spend: Boolean = false): FindLast4 {
+  val card = CARD_DIGITS.find(body)
+  val acct = ACCT_DIGITS_FIND.find(body)
+  if (card != null && !(spend && acct != null && acct.range.first < card.range.first)) return FindLast4(card.groupValues[1].takeLast(4), "card")
+  if (acct != null) return FindLast4(acct.groupValues[1].takeLast(4), "account")
   if (UPI_WORD.containsMatchIn(body)) return FindLast4(null, "upi")
   return FindLast4(null, "unknown")
 }
@@ -257,7 +271,7 @@ private fun findMerchant(body: String, type: String): String? {
 /** Has an amount and isn't an OTP / promo / reminder: worth asking the AI about when the rules can't parse it. */
 fun looksLikeTxn(body: String): Boolean {
   val b = collapse(body)
-  return SKIP.none { it.containsMatchIn(b) } && amountRe.containsMatchIn(b)
+  return !skips(b) && amountRe.containsMatchIn(b)
 }
 
 private val NUMBERS = jsRegex("""\d[\d,]*(?:\.\d+)?""")
@@ -303,7 +317,7 @@ fun guessCategory(text: String): GuessCategory? {
 /** Returns null for non-transaction messages (OTP, promos, reminders, failures). */
 fun parseSms(sms: RawSms): ParsedSms? {
   val body = jsTrim(collapse(sms.body))
-  if (SKIP.any { it.containsMatchIn(body) }) return null
+  if (skips(body)) return null
 
   // Remove the balance clause before finding the transaction amount.
   val balMatch = balanceRe.find(body)
@@ -314,17 +328,19 @@ fun parseSms(sms: RawSms): ParsedSms? {
   val amount = toNumber(amt.groupValues[1])
   if (!amount.isFinite() || amount <= 0) return null
 
-  val d = DEBIT_WORDS.find(bodyNoBal)
-  val c = CREDIT_WORDS.find(bodyNoBal)
+  // "Debit Card" names a card, it doesn't say money left: only when nothing else says what happened.
+  val words = bodyNoBal.replace(DEBIT_CARD, "card")
+  val d = DEBIT_WORDS.find(words)
+  val c = CREDIT_WORDS.find(words)
   val type = when {
     d != null && c != null -> if (d.range.first <= c.range.first) "expense" else "income"
     d != null -> "expense"
     c != null -> "income"
-    isMandateDone(body) -> "expense" // "AutoPay (E-mandate) Success! For … Txn Amt:INR…"
+    words != bodyNoBal || isMandateDone(body) -> "expense" // "Thanks for using your Debit Card", or "AutoPay (E-mandate) Success! For … Txn Amt:INR…"
     else -> return null
   }
 
-  val (last4, instrument) = findLast4(body)
+  val (last4, instrument) = findLast4(body, spend = type == "expense")
   val atm = type == "expense" && isAtmWithdrawal(body)
   val cardPayment = type == "income" && isCardPayment(body)
   val merchant = if (atm) "ATM withdrawal" else if (cardPayment) "Card bill payment" else findMerchant(bodyNoBal, type)

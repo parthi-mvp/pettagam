@@ -415,7 +415,7 @@ fun VehicleFormScreen(p: Params) {
       val base = Vehicle(id = id ?: "", name = name.trim(), kind = kind, number = plate(number).ifEmpty { null }, fastagId = fastagId, notes = notes.trim().ifEmpty { null }, color = color, insurer = insurer.trim().ifEmpty { null }, thirdPartyInsurer = thirdParty.trim().ifEmpty { null })
       save(App.db, Paper.entries.foldIndexed(base) { i, v, paper -> v.with(paper, parseDate(dates[i])) })
       router.back()
-    }.invokeOnCompletion { saving = false }
+    }.invokeOnCompletion { if (it != null) saving = false } // saved: the page is closing, a second tap mustn't save again
   }
 
   fun onDelete() = dialog(

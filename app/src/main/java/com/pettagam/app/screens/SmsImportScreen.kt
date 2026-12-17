@@ -424,7 +424,7 @@ fun SmsImportScreen(p: Params) {
                           )
                         }
                       },
-                      subtitle = if (acc != null && c.deleted) (if (c.selected) "Will be added back" else "You deleted this · tick to add back") else if (acc != null && c.announced) "${acc.name} · Announced only: check it was paid" else if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
+                      subtitle = if (acc != null && c.deleted) (if (c.selected) "Will be added back" else "You deleted this · tick to add back") else if (acc != null && c.announced) "${acc.name} · Announced only: check it was paid" else if (acc != null) listOfNotNull(acc.name, if (c.atm) "to Cash" else if (c.paysCardId != null) "Card bill" else cat?.name ?: "No category", if (c.ai) "read by AI" else null).joinToString(" · ")
                       else "Choose account${if (!c.last4.isNullOrEmpty()) " for ••${c.last4}" else ""}",
                       subtitleColor = if (acc == null) theme.primary else if (c.deleted || c.announced) theme.warningFg else null,
                       right = "${if (c.atm) "" else if (income) "+" else "−"}${money(c.amount, true)}",

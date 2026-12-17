@@ -340,7 +340,7 @@ fun InvestmentFormScreen(p: Params) {
           quantity = if (ex != null) ex.quantity else num(quantity),
           interestRate = num(rate),
           startDate = startMs,
-          maturityDate = maturityMs ?: chitEnd,
+          maturityDate = chitEnd ?: maturityMs,
           details = details.toString(),
           notes = notes.trim().ifEmpty { null },
         ),
@@ -349,7 +349,7 @@ fun InvestmentFormScreen(p: Params) {
       // asked) in the account it was paid from. A different value today becomes a value update.
       val created = if (ex != null) null else getInvestment(db, newId)
       if (created != null && inv > 0) {
-        if (payments.isNotEmpty() && abs(payments.sumOf { it.amount } - inv) < 0.01) saveOpening(db, created, payments, payments[0], if (paidFrom) accountId else null, payouts)
+        if (payments.isNotEmpty() && abs(payments.sumOf { it.amount } - inv) < 0.01) saveOpening(db, created, payments, payments[0].copy(units = num(quantity)), if (paidFrom) accountId else null, payouts)
         else saveEntry(
           db, created,
           EntryInput(

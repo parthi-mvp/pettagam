@@ -99,10 +99,10 @@ class DraftsTest {
     val l = Lookups(db, false, false, now)
     l.run("prepare_transaction", args("type" to "expense", "amount" to t["amount"]!!, "account" to name, "date" to day, "asked" to true))
     assertTrue(l.drafts.single().duplicate)
-    l.run("prepare_transaction", args("type" to "expense", "amount" to 77.77, "account" to name, "corrects_previous" to true))
+    l.run("prepare_transaction", args("type" to "expense", "amount" to 77.77, "account" to name, "corrects" to 1))
     assertEquals(77.77, l.drafts.single().amount, 0.0)
     assertFalse(l.drafts.single().duplicate)
-    assertFalse("only within this answer", l.correctsEarlier)
+    assertTrue("only within this answer", l.replaced.isEmpty())
     assertNull(getTransaction(db, l.drafts.single().id))
   }
 
@@ -206,5 +206,34 @@ class DraftsTest {
       "prepare_account" to args("type" to "swiss_vault"), "prepare_budget" to args("category" to "Salary", "amount" to 10), "prepare_goal" to args("name" to "Past", "amount" to 10, "target_date" to "2020-01-01"),
     )) assertTrue(a.toString(), JSONObject(l.run(t, a.put("asked", true))).has("error"))
     assertTrue(l.drafts.isEmpty())
+  }
+
+  @Test fun twoCorrectionsEachReplaceTheirOwn() = withData { db ->
+    val name = listAccounts(db).first().name
+    fun entry(amount: Int, vararg more: Pair<String, Any>) = args("type" to "expense", "amount" to amount, "account" to name, "asked" to true, *more)
+    val first = Lookups(db, false, false, now)
+    first.run("prepare_transaction", entry(100)); first.run("prepare_transaction", entry(200))
+    val l = Lookups(db, false, false, now, earlier = first.drafts)
+    l.run("prepare_transaction", entry(110, "corrects" to 1)); l.run("prepare_transaction", entry(210, "corrects" to 2))
+    assertEquals(first.drafts.map { it.id }.toSet(), l.replaced)
+    assertEquals(listOf(110.0, 210.0), l.drafts.map { it.amount })
+    l.run("prepare_transaction", entry(115, "corrects" to 3))
+    assertEquals(listOf(210.0, 115.0), l.drafts.map { it.amount })
+    assertTrue(JSONObject(l.run("prepare_transaction", entry(1, "corrects" to 9))).has("error"))
+  }
+
+  @Test fun paymentsWithoutUnitsShareTheTotal() = withData { db ->
+    val l = Lookups(db, false, false, now)
+    l.run("prepare_new_investment", args("type" to "mutual_fund", "name" to "Fund Z", "amount" to 3000, "units" to 30, "asked" to true,
+      "payments" to org.json.JSONArray("""[{"date":"2026-10-01","amount":1000},{"date":"2026-11-01","amount":2000}]""")))
+    val d = l.drafts.single()
+    saveDraft(db, d)
+    assertEquals(listOf(10.0, 20.0), com.pettagam.app.db.listInvestmentEntries(db, d.id).sortedBy { it.date }.map { it.units })
+    assertEquals(30.0, com.pettagam.app.db.getInvestment(db, d.id)!!.quantity!!, 0.001)
+  }
+
+  @Test fun aKeyBelongsToItsAddress() {
+    assertEquals(keyName("https://api.openai.com/v1"), keyName(" https://API.openai.com/v1/ "))
+    assertFalse(keyName("https://api.openai.com/v1") == keyName("https://openrouter.ai/api/v1"))
   }
 }

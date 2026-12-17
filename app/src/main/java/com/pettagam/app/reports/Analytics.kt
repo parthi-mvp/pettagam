@@ -5,6 +5,8 @@ import com.pettagam.app.db.INVESTMENT_TYPE_LABELS
 import com.pettagam.app.db.Investment
 import com.pettagam.app.db.Row
 import com.pettagam.app.db.accountBalances
+import com.pettagam.app.sms.isCardPayment
+import com.pettagam.app.statement.isBillPayment
 import com.pettagam.app.db.dbl
 import com.pettagam.app.db.int
 import com.pettagam.app.db.isCardLike
@@ -173,7 +175,7 @@ suspend fun netWorth(db: Db): NetWorth {
   var invested = 0.0
   for (i in investments) {
     inv += i.currentValue
-    invested += i.investedAmount
+    invested += if (i.type == "chit") i.currentValue else i.investedAmount // a won chit holds nothing: not a loss
     val cur = byType.getOrPut(i.type) { Sum() }
     cur.value += i.currentValue
     cur.invested += i.investedAmount
@@ -344,10 +346,13 @@ data class CardStatement(
 /** Each credit card / pay-later account by billing cycle: the open one so far, and the last statement. */
 suspend fun cardStatements(db: Db, now: Long = System.currentTimeMillis()): List<CardStatement> {
   val cards = listAccounts(db).filter { isCardLike(it.type) }
-  suspend fun spend(id: String, c: Cycle) = db.first(
-    "SELECT SUM(amount) AS total, COUNT(*) AS count FROM transactions WHERE deleted = 0 AND type = 'expense' AND account_id = ? AND date >= ? AND date < ?",
-    listOf(id, c.start, c.end),
-  )
+  /** Spent less what came back, and how many times. A bill paid is money in too, but no refund. */
+  suspend fun spend(id: String, c: Cycle): Pair<Double, Int> {
+    val (spent, back) = db.all("SELECT type, amount, merchant, note FROM transactions WHERE deleted = 0 AND type != 'transfer' AND account_id = ? AND date >= ? AND date < ?", listOf(id, c.start, c.end))
+      .partition { it.str("type") == "expense" }
+    val refunds = back.filter { r -> r.str("merchant") !in listOf("Card bill payment", "CRED discount") && listOfNotNull(r.str("merchant"), r.str("note")).none { isCardPayment(it) || isBillPayment(it) } }
+    return maxOf(0.0, spent.sumOf { it.dbl("amount") ?: 0.0 } - refunds.sumOf { it.dbl("amount") ?: 0.0 }) to spent.size
+  }
   return cards.map { a ->
     val day = a.billingDay
     if (day == null || day == 0) return@map CardStatement(a.id, a.name, a.last4, a.network, a.creditLimit, null, null)
@@ -363,8 +368,8 @@ suspend fun cardStatements(db: Db, now: Long = System.currentTimeMillis()): List
     ).map(::sliceOf)
     CardStatement(
       a.id, a.name, a.last4, a.network, a.creditLimit,
-      open = CycleSpend(open.start, open.end, open.statement, o?.dbl("total") ?: 0.0, o?.int("count") ?: 0, top),
-      last = CycleSpend(last.start, last.end, last.statement, l?.dbl("total") ?: 0.0),
+      open = CycleSpend(open.start, open.end, open.statement, o.first, o.second, top),
+      last = CycleSpend(last.start, last.end, last.statement, l.first),
     )
   }
 }

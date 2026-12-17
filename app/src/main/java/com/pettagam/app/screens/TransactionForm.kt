@@ -348,7 +348,7 @@ fun TransactionFormScreen(p: Params) {
       else if (alert != null) toast.info(saved, alert.text)
       else toast.success(saved)
       router.back()
-    }.invokeOnCompletion { saving = false }
+    }.invokeOnCompletion { if (it != null) saving = false } // saved: the page is closing, a second tap mustn't save again
   }
 
   fun onDelete() {

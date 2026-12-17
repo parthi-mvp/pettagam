@@ -163,10 +163,8 @@ private fun Entering(modifier: Modifier = Modifier, ms: Int = Duration.ENTER, de
 }
 
 /** The newest entry still waiting to be saved has been corrected: it can no longer be saved. */
-private fun dropLastDraft(turns: List<ChatTurn>): List<ChatTurn> {
-  val last = turns.flatMap { it.drafts }.lastOrNull { it.open } ?: return turns
-  return turns.map { t -> t.copy(drafts = t.drafts.map { if (it.id == last.id) it.copy(status = "replaced") else it }) }
-}
+private fun dropDrafts(turns: List<ChatTurn>, ids: Set<String>) =
+  turns.map { t -> if (t.drafts.none { it.id in ids }) t else t.copy(drafts = t.drafts.map { if (it.id in ids && it.open) it.copy(status = "replaced") else it }) }
 
 @Composable
 fun AskScreen(p: Params) {
@@ -201,10 +199,10 @@ fun AskScreen(p: Params) {
     val id = chatId
     job = scope.launch {
       try {
-        var corrects = false
-        val turn = converse(App.db, asked, spoken, onCorrects = { corrects = true }) { step = it }
+        var corrects = emptySet<String>()
+        val turn = converse(App.db, asked, spoken, onCorrects = { corrects = it }) { step = it }
         // `turns`, not `asked`: an entry may have been saved from its card while this was being answered.
-        if (corrects) turns = dropLastDraft(turns)
+        turns = dropDrafts(turns, corrects)
         turns = turns + turn
         val now = turns
         val title = asked.first { it.role == "user" }.text.take(80)

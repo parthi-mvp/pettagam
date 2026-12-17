@@ -32,6 +32,8 @@ private fun r2(n: Double) = Math.round(n * 100) / 100.0
 private val OUT_KINDS = listOf("buy", "contribution")
 private val INCOME_KINDS = listOf("dividend", "interest")
 
+private fun keepsUnits(inv: Investment) = inv.type == "reit" || inv.type == "invit"
+
 private fun InvestmentEntry.flow() = Flow(kind, date, amount, units)
 
 fun holdingOf(inv: Investment, entries: List<InvestmentEntry>, now: Long = System.currentTimeMillis()): Holding {
@@ -45,6 +47,7 @@ fun holdingOf(inv: Investment, entries: List<InvestmentEntry>, now: Long = Syste
     compounding = compoundingFor(inv),
     maturity = inv.maturityDate,
     book = rateBook(inv.type, inv.interestRate, link.rateFrom),
+    payoutKeepsUnits = keepsUnits(inv),
     live = if (price != null && price != 0.0 && at != null && at != 0L) LivePrice(price, at) else null,
     now = now,
   )
@@ -106,8 +109,20 @@ private fun txnFor(id: String, inv: Investment, e: EntryInput, existing: Transac
   return base.copy(type = "transfer", accountId = inv.id, toAccountId = e.accountId!!, categoryId = null)
 }
 
+/**
+ * Money back that doesn't say how many units went. Null: all of them. Clearly less than the whole is worth at the live
+ * price: that part, worked out once here, because tomorrow's price would give another answer.
+ */
+private suspend fun unitsPaidOut(db: Db, inv: Investment, e: EntryInput): Double? {
+  if (!usesUnits(inv.type) || keepsUnits(inv)) return null
+  val price = parseDetails(inv).livePrice?.takeIf { it > 0 } ?: return null
+  val held = holdingOf(inv, listInvestmentEntries(db, inv.id).filter { it.id != e.id }).units ?: return null
+  return if (e.amount < 0.8 * held * price) e.amount / price else null
+}
+
 /** Add or change an entry, keep its account transaction in step, and update the investment. */
-suspend fun saveEntry(db: Db, inv: Investment, e: EntryInput, linkTxn: String? = null): String {
+suspend fun saveEntry(db: Db, inv: Investment, entry: EntryInput, linkTxn: String? = null): String {
+  val e = if (entry.kind == "payout" && entry.units == null) entry.copy(units = unitsPaidOut(db, inv, entry)) else entry
   val id = e.id ?: UUID.randomUUID().toString()
   val prev = if (e.id != null) getInvestmentEntry(db, e.id) else null
   val txnId = linkTxn ?: prev?.txnId

@@ -34,4 +34,13 @@ class LoanTest {
     assertEquals(d(2027, 2, 28), nextMonthDay(31, localTime(2027, 1, 3)))
     assertEquals(d(2027, 1, 2), nextMonthDay(2, localTime(2026, 11, 20)))
   }
+
+  @Test fun eachPaymentCoversItsInterestFirst() {
+    fun emis(n: Int, every: Int = 1) = (0 until n).map { CashFlow(8997.26, localTime(2026, it * every, 5)) }
+    // Textbook: after 12 EMIs on ₹10 lakh at 9% for 20 years, ₹9,81,237 is left.
+    assertEquals(981_237.0, loanOwed(1_000_000.0, 9.0, emis(12)), 60.0)
+    assertEquals("no payment here, no change", 1_000_000.0, loanOwed(1_000_000.0, 9.0, emptyList()), 0.0)
+    assertEquals("a gap counts as one month", loanOwed(1_000_000.0, 9.0, emis(2)), loanOwed(1_000_000.0, 9.0, emis(2, 6)), 0.01)
+    assertEquals("money taken adds up", 1_100_000.0, loanOwed(1_000_000.0, 9.0, listOf(CashFlow(-100_000.0, 0))), 0.0)
+  }
 }

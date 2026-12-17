@@ -11,6 +11,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,8 +25,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 // The API key lives only in the device keystore; it is never backed up.
-// One per kind of provider: a key is only ever sent to the company it belongs to.
-private fun keyName(baseUrl: String) = if (isClaude(baseUrl)) "ai.apiKey.claude" else "ai.apiKey"
+// One per address: a key is only ever sent to the company it belongs to.
+internal fun keyName(baseUrl: String) = if (isClaude(baseUrl)) "ai.apiKey.claude" else "ai.apiKey.${baseUrl.trim().toHttpUrlOrNull()?.host ?: "none"}"
+
+/** Before, all but Claude shared one: it belongs to the address saved with it. */
+private fun adoptOldKey(baseUrl: String) = runCatching {
+  val old = SecureStore.getItem("ai.apiKey") ?: return@runCatching
+  if (!isClaude(baseUrl)) SecureStore.setItem(keyName(baseUrl), old)
+  SecureStore.deleteItem("ai.apiKey")
+}
 private const val CONF = "ai.config"
 
 /** lang: "en" | "ta" */
@@ -62,7 +70,7 @@ private fun loadConfig(): AiConfig = try {
 @Suppress("ClassName")
 object useAi {
   private var state by mutableStateOf(
-    loadConfig().let { AiState(it.enabled, it.sms, it.lang, it.baseUrl, it.model, hasKeyFor(it.baseUrl), it.transactions, it.notes) },
+    loadConfig().also { adoptOldKey(it.baseUrl) }.let { AiState(it.enabled, it.sms, it.lang, it.baseUrl, it.model, hasKeyFor(it.baseUrl), it.transactions, it.notes) },
   )
 
   /** Is a key saved for this provider? */
